@@ -6,13 +6,23 @@
 
 **A macOS-inspired, 100% continuous-curvature squircle Windows File Manager with OneCommander Pro & Directory Opus Pro power features.**
 
-[简体中文](#-界面展示) · [English](#-english-overview) · [快捷键速查](#️-快捷键速查) · [构建与测试](#️-构建与测试)
+[下载便携版](#-下载便携版免安装) · [简体中文](#-界面展示) · [English](#-english-overview) · [快捷键速查](#️-快捷键速查) · [构建与测试](#️-构建与测试)
 
 <br/>
 
 <img src="docs/screenshots/hero-light-grid.png" alt="WinFinder 浅色网格视图" width="96%"/>
 
 </div>
+
+---
+
+## 📦 下载便携版（免安装）
+
+前往 **[GitHub Releases 最新版本](https://github.com/clzoc/WinFinder/releases/latest)** 直接下载（Windows 10 / 11 x64，内置 `.NET Framework 4.7.2` 运行环境支持、独立缩略图服务、PDFium、FFmpeg 与 Everything 运行时）：
+
+- **`WinFinder-v0.2.0-x64-Portable.exe`**（推荐）：单文件免安装便携版，双击即用。首次运行自动完成 SHA-256 完整性校验并初始化运行环境，后续秒开；在同目录创建空文件 `.portable` 或附带 `--portable-local` 参数可将运行环境保存在可执行文件同级目录（适合 U 盘随身携带）。
+- **`WinFinder-v0.2.0-x64-Portable.zip`**：标准绿色解压版，解压后直接运行 `WinFinder.exe`。
+- **`SHA256SUMS.txt`**：发行产物 SHA-256 校验值清单。
 
 ---
 
@@ -148,6 +158,9 @@ msbuild WinFinder.sln /p:Configuration=Release /p:Platform=x64 /m
 
 # 启动 WinFinder
 .\bin\x64\Release\WinFinder.exe
+
+# 打包单文件便携版（同时输出 Portable.exe、Portable.zip 与 SHA256SUMS.txt 至 dist/）
+powershell -ExecutionPolicy Bypass -File .\scripts\package-single-exe.ps1 -Version 0.2.0
 ```
 
 > **提示**：
@@ -177,10 +190,13 @@ msbuild WinFinder.sln /p:Configuration=Release /p:Platform=x64 /m
   - **Quick Look Pro** (`Space`): theme-aware syntax-highlighted code preview, direct ZIP archive peeking, multi-page PDF flipper, SVG rendering, EXIF metadata, recursive folder size, and SHA-256/MD5 hashing;
   - **Quick Jump & Command Palette** (`Ctrl+P`) and **Preferences & Thumbnailer Service Diagnostics** (`Ctrl+,`).
 
-### Build & Test
+### Portable Download & Build
+- **Prebuilt Portable Binaries**: Download `WinFinder-v0.2.0-x64-Portable.exe` (single-file portable, double-click to run; supports `--portable-local` or an adjacent `.portable` file for USB self-contained mode) or `WinFinder-v0.2.0-x64-Portable.zip` from [GitHub Releases](https://github.com/clzoc/WinFinder/releases/latest).
+
 ```powershell
 git clone https://github.com/clzoc/WinFinder.git
 cd WinFinder
 msbuild WinFinder.sln /p:Configuration=Release /p:Platform=x64 /m
 .\WinFinder.Tests\bin\x64\Release\WinFinder.Tests.exe
+powershell -ExecutionPolicy Bypass -File .\scripts\package-single-exe.ps1 -Version 0.2.0
 ```
