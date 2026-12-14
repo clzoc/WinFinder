@@ -265,9 +265,10 @@ namespace WinFinder.Thumbnailer.Service {
 
     internal sealed class TextThumbnailRenderer : IThumbnailRenderer {
         private static readonly HashSet<string> TextFormats = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-            "BAT", "H", "LICENSE", "README", "TXT", "XML", "XAML", "LOG", "CUB", "CSS",
-            "CSV", "IPYNB", "GBS", "PDB", "PY", "CPP", "HTML", "C", "AHK", "MD",
-            "YAML", "JSON", "JS", "TS"
+            "BAT", "H", "HPP", "LICENSE", "README", "TXT", "XML", "XAML", "LOG", "CUB", "CSS",
+            "CSV", "IPYNB", "GBS", "PY", "CPP", "CC", "HTML", "HTM", "C", "CS", "CSPROJ", "SLN",
+            "AHK", "MD", "YAML", "YML", "TOML", "JSON", "JS", "JSX", "TS", "TSX", "PS1", "SH",
+            "SQL", "JAVA", "GO", "RS", "RB", "PHP", "LUA", "KT", "SWIFT", "CONFIG", "TEX", "BIB"
         };
 
         public string DecoderId => "text";

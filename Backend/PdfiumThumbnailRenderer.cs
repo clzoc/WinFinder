@@ -18,6 +18,11 @@ namespace WinFinder.Backend {
         private static bool initialized;
 
         public BitmapSource RenderFirstPage(string fullPath, int targetPixels) {
+            return RenderPage(fullPath, 0, targetPixels, out _);
+        }
+
+        public BitmapSource RenderPage(string fullPath, int pageIndex, int targetPixels, out int pageCount) {
+            pageCount = 0;
             if (string.IsNullOrWhiteSpace(fullPath) || !File.Exists(fullPath)) {
                 return null;
             }
@@ -39,7 +44,7 @@ namespace WinFinder.Backend {
 
                 lock (PdfiumSync) {
                     EnsureInitialized();
-                    return RenderFirstPageFromBytes(pdfBytes, pixelWidth, fullPath);
+                    return RenderPageFromBytes(pdfBytes, pageIndex, pixelWidth, fullPath, out pageCount);
                 }
             } catch (Exception ex) {
                 Trace.WriteLine($"PDF thumbnail failed for {fullPath}: {ex.Message}");
@@ -56,7 +61,8 @@ namespace WinFinder.Backend {
             initialized = true;
         }
 
-        private static BitmapSource RenderFirstPageFromBytes(byte[] pdfBytes, int pixelWidth, string tracePath) {
+        private static BitmapSource RenderPageFromBytes(byte[] pdfBytes, int pageIndex, int pixelWidth, string tracePath, out int pageCount) {
+            pageCount = 0;
             if (pdfBytes == null || pdfBytes.Length == 0) {
                 return null;
             }
@@ -74,11 +80,13 @@ namespace WinFinder.Backend {
                     return null;
                 }
 
-                if (FPDF_GetPageCount(document) <= 0) {
+                pageCount = FPDF_GetPageCount(document);
+                if (pageCount <= 0) {
                     return null;
                 }
 
-                page = FPDF_LoadPage(document, 0);
+                int clampedPage = Math.Max(0, Math.Min(pageCount - 1, pageIndex));
+                page = FPDF_LoadPage(document, clampedPage);
                 if (page == IntPtr.Zero) {
                     Trace.WriteLine($"PDFium could not load first page for {tracePath}: {FormatPdfiumError(FPDF_GetLastError())}.");
                     return null;

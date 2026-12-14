@@ -25,7 +25,11 @@ namespace WinFinder.Utilities {
             "JSON", "XML", "HTML", "CSS", "JS", "TS", "CS", "PY", "C", "CPP", "H"
         };
 
-        public static BitmapSource GetPlaceholder(string format, bool isDirectory) {
+        public static BitmapSource GetPlaceholder(string format, bool isDirectory, string folderNameOrPath = null, FileTagColor tagColor = FileTagColor.None) {
+            if (isDirectory) {
+                return FolderIconFactory.GetFolderIcon(folderNameOrPath, tagColor);
+            }
+
             ThumbnailResult known = StaticIconCatalog.TryGetStaticIcon(format, isDirectory, string.Empty);
             if (known != null && known.HasImage) {
                 return known.Image;
@@ -110,44 +114,75 @@ namespace WinFinder.Utilities {
             Color accent = GetCategoryColor(extension);
             var visual = new DrawingVisual();
             using (DrawingContext context = visual.RenderOpen()) {
-                var page = new Rect(size * 0.14, size * 0.06, size * 0.72, size * 0.88);
-                double fold = size * 0.18;
-                double bandHeight = page.Height * 0.24;
-                var band = new Rect(page.Left, page.Bottom - bandHeight, page.Width, bandHeight);
+                double pageLeft = size * 0.14;
+                double pageTop = size * 0.06;
+                double pageWidth = size * 0.72;
+                double pageHeight = size * 0.88;
+                double radius = size * 0.085;
+                double fold = size * 0.17;
+                double bandHeight = pageHeight * 0.255;
 
+                // Soft contact shadow
+                var shadowBrush = new RadialGradientBrush(Color.FromArgb(42, 0, 0, 0), Color.FromArgb(0, 0, 0, 0));
+                shadowBrush.Freeze();
+                context.DrawEllipse(shadowBrush, null, new Point(size * 0.5, pageTop + pageHeight + size * 0.01), pageWidth * 0.46, size * 0.032);
+
+                StreamGeometry pageGeom = SquircleGeometry.Create(pageWidth, pageHeight, radius, inset: 0);
                 var paperBrush = new LinearGradientBrush(
-                    Color.FromRgb(0xFD, 0xFD, 0xFE),
-                    Color.FromRgb(0xEE, 0xEF, 0xF2),
+                    Color.FromRgb(0xFF, 0xFF, 0xFF),
+                    Color.FromRgb(0xEC, 0xEE, 0xF3),
                     new Point(0.5, 0.0),
                     new Point(0.5, 1.0));
                 paperBrush.Freeze();
 
-                var accentBrush = new SolidColorBrush(accent);
+                var accentDark = Color.FromRgb(
+                    (byte)Math.Max(0, accent.R - 22),
+                    (byte)Math.Max(0, accent.G - 22),
+                    (byte)Math.Max(0, accent.B - 22));
+                var accentBrush = new LinearGradientBrush(accent, accentDark, new Point(0.5, 0), new Point(0.5, 1));
                 accentBrush.Freeze();
 
-                var outlinePen = new Pen(new SolidColorBrush(Color.FromRgb(0xC6, 0xC7, 0xCC)), Math.Max(1.0, size * 0.008));
+                var outlinePen = new Pen(new SolidColorBrush(Color.FromArgb(90, 0x90, 0x98, 0xA8)), Math.Max(1.0, size * 0.008));
                 outlinePen.Freeze();
 
-                context.DrawRectangle(paperBrush, null, page);
-                context.DrawRectangle(accentBrush, null, band);
+                context.PushTransform(new TranslateTransform(pageLeft, pageTop));
+                context.DrawGeometry(paperBrush, null, pageGeom);
 
+                context.PushClip(pageGeom);
+
+                // Subtle decorative content lines on upper paper body
+                var lineBrush = new SolidColorBrush(Color.FromArgb(34, 0x52, 0x5A, 0x6A));
+                lineBrush.Freeze();
+                double lineH = size * 0.028;
+                for (int i = 0; i < 3; i++) {
+                    double lw = pageWidth * (i == 2 ? 0.44 : 0.64);
+                    StreamGeometry linePill = SquircleGeometry.Create(lw, lineH, lineH * 0.45);
+                    context.PushTransform(new TranslateTransform(pageWidth * 0.14, pageHeight * (0.25 + i * 0.11)));
+                    context.DrawGeometry(lineBrush, null, linePill);
+                    context.Pop();
+                }
+
+                // Smooth corner accent ear
                 var foldGeometry = new StreamGeometry();
-                using (StreamGeometryContext geometry = foldGeometry.Open()) {
-                    geometry.BeginFigure(new Point(page.Right - fold, page.Top), true, true);
-                    geometry.LineTo(new Point(page.Right, page.Top), true, false);
-                    geometry.LineTo(new Point(page.Right, page.Top + fold), true, false);
+                using (StreamGeometryContext g = foldGeometry.Open()) {
+                    g.BeginFigure(new Point(pageWidth - fold, 0), true, true);
+                    g.LineTo(new Point(pageWidth, 0), true, false);
+                    g.LineTo(new Point(pageWidth, fold), true, false);
+                    g.QuadraticBezierTo(new Point(pageWidth - fold, fold), new Point(pageWidth - fold, 0), true, false);
                 }
                 foldGeometry.Freeze();
                 context.DrawGeometry(accentBrush, null, foldGeometry);
 
-                context.DrawRectangle(null, outlinePen, page);
+                // Bottom colored extension pill band
+                double bandTop = pageHeight - bandHeight;
+                context.DrawRectangle(accentBrush, null, new Rect(0, bandTop, pageWidth, bandHeight));
 
                 string text = extension.ToUpperInvariant();
                 var typeface = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
-                double fontSize = bandHeight * 0.56;
-                double maxWidth = band.Width * 0.88;
+                double fontSize = bandHeight * 0.54;
+                double maxWidth = pageWidth * 0.86;
                 FormattedText formatted = CreateBadgeText(text, typeface, fontSize);
-                while (formatted.Width > maxWidth && fontSize > bandHeight * 0.3) {
+                while (formatted.Width > maxWidth && fontSize > bandHeight * 0.28) {
                     fontSize *= 0.88;
                     formatted = CreateBadgeText(text, typeface, fontSize);
                 }
@@ -158,9 +193,15 @@ namespace WinFinder.Utilities {
                 }
 
                 double textWidth = Math.Min(formatted.Width, maxWidth);
-                double textX = page.Left + (page.Width - textWidth) / 2.0;
-                double textY = band.Top + (band.Height - formatted.Height) / 2.0;
+                double textX = (pageWidth - textWidth) / 2.0;
+                double textY = bandTop + (bandHeight - formatted.Height) / 2.0;
                 context.DrawText(formatted, new Point(textX, textY));
+
+                context.Pop(); // clip
+
+                StreamGeometry outlineGeom = SquircleGeometry.Create(pageWidth, pageHeight, radius, inset: Math.Max(0.5, size * 0.004));
+                context.DrawGeometry(null, outlinePen, outlineGeom);
+                context.Pop(); // translate
             }
 
             var bitmap = new RenderTargetBitmap(PixelSize, PixelSize, 96, 96, PixelFormats.Pbgra32);

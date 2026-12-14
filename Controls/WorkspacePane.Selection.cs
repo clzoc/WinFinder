@@ -1,59 +1,114 @@
 using System;
-using System.Diagnostics;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using WinFinder.Utilities;
 
 namespace WinFinder.Controls {
     public partial class WorkspacePane {
         private Point selectionStart;
         private Point _selectionEndPoint;
+        private bool isPendingMarquee;
         private bool isSelecting;
-        private Border selectionArea = new Border();
+        private bool isDraggingItems;
+        private Point itemDragStartPoint;
+        private SquircleBorder selectionArea;
+        private HashSet<MyStruct> marqueeInitialSelection = new HashSet<MyStruct>();
 
         private DispatcherTimer _autoScrollTimer;
         private double _autoScrollSpeed;
         private Point _lastMousePosition;
-        private const double ScrollEdgeThreshold = 30;
-        private const double ScrollSpeedFactor = 5.0;
+        private const double ScrollEdgeThreshold = 28;
+        private const double ScrollSpeedFactor = 6.0;
+        private const double MarqueeDragThreshold = 4.0;
 
-        private void ContentGrid_MouseDown(object sender, MouseButtonEventArgs e) {
+        private void ContentGrid_PreviewMouseDown(object sender, MouseButtonEventArgs e) {
             if (e.ChangedButton != MouseButton.Left) return;
+            if (MillerColumnsHost != null && MillerColumnsHost.Visibility == Visibility.Visible) return;
 
-            if (!(e.OriginalSource is FrameworkElement fe) || fe.DataContext == null || fe.DataContext is MyStruct) {
-                selectionStart = e.GetPosition(ContentArea);
-                _selectionEndPoint = selectionStart;
-                isSelecting = true;
+            DependencyObject source = e.OriginalSource as DependencyObject;
+            if (IsChromeOrHeaderHit(source)) {
+                return;
+            }
 
-                selectionArea = new Border {
-                    Background = palette.SelectionBoxBackground,
-                    BorderBrush = palette.SelectionBoxBorder,
-                    BorderThickness = new Thickness(1),
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    VerticalAlignment = VerticalAlignment.Top,
-                };
+            ListViewItem hitItem = FindAncestor<ListViewItem>(source);
+            if (hitItem != null) {
+                // Record potential drag-out start for selected item(s); let WPF handle normal click/Ctrl+Click/Shift+Click.
+                itemDragStartPoint = e.GetPosition(ContentArea);
+                isDraggingItems = true;
+                isPendingMarquee = false;
+                return;
+            }
 
-                ContentArea.CaptureMouse();
-                ContentArea.Children.Add(selectionArea);
+            // Clicking empty background space prepares marquee selection (and clears selection unless Ctrl is held).
+            isDraggingItems = false;
+            selectionStart = e.GetPosition(ContentArea);
+            _selectionEndPoint = selectionStart;
+            isPendingMarquee = true;
+            isSelecting = false;
 
-                if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) {
-                    foreach (MyStruct item in ListInfo.Where(i => i.IsSelected)) {
-                        item.IsSelected = false;
-                    }
-                }
+            bool ctrlHeld = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            if (ctrlHeld) {
+                marqueeInitialSelection = new HashSet<MyStruct>(ListInfo.Where(i => i.IsSelected));
+            } else {
+                marqueeInitialSelection.Clear();
+                ClearSelection();
             }
         }
 
         private void ContentGrid_MouseMove(object sender, MouseEventArgs e) {
+            if (e.LeftButton != MouseButtonState.Pressed) {
+                if (isSelecting || isPendingMarquee) {
+                    EndMarqueeSelection();
+                }
+                isDraggingItems = false;
+                return;
+            }
+
+            Point pos = e.GetPosition(ContentArea);
+
+            // Handle initiating native FileDrop drag-and-drop from selected items.
+            if (isDraggingItems && !isSelecting && !isPendingMarquee) {
+                if (Math.Abs(pos.X - itemDragStartPoint.X) > SystemParameters.MinimumHorizontalDragDistance
+                    || Math.Abs(pos.Y - itemDragStartPoint.Y) > SystemParameters.MinimumVerticalDragDistance) {
+                    isDraggingItems = false;
+                    StartDragSelectedItems();
+                }
+                return;
+            }
+
+            if (isPendingMarquee && !isSelecting) {
+                if (Math.Abs(pos.X - selectionStart.X) < MarqueeDragThreshold
+                    && Math.Abs(pos.Y - selectionStart.Y) < MarqueeDragThreshold) {
+                    return;
+                }
+
+                isPendingMarquee = false;
+                isSelecting = true;
+
+                selectionArea = new SquircleBorder {
+                    Background = palette.SelectionBoxBackground,
+                    BorderBrush = palette.SelectionBoxBorder,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = 14.0,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    IsHitTestVisible = false
+                };
+
+                ContentArea.CaptureMouse();
+                ContentArea.Children.Add(selectionArea);
+            }
+
             if (!isSelecting) return;
 
-            Trace.WriteLine("multiple thin");
-
-            _lastMousePosition = e.GetPosition(ContentArea);
-            _selectionEndPoint = _lastMousePosition;
+            _lastMousePosition = pos;
+            _selectionEndPoint = ClampToContentArea(pos);
 
             UpdateSelectionBox();
 
@@ -78,53 +133,60 @@ namespace WinFinder.Controls {
             UpdateSelectedItems();
         }
 
+        private Point ClampToContentArea(Point pt) {
+            double x = Math.Max(0, Math.Min(ContentArea.ActualWidth, pt.X));
+            double y = Math.Max(0, Math.Min(ContentArea.ActualHeight, pt.Y));
+            return new Point(x, y);
+        }
+
         private void UpdateSelectionBox() {
-            double left = Math.Min(selectionStart.X, _selectionEndPoint.X);
-            double top = Math.Min(selectionStart.Y, _selectionEndPoint.Y);
-            double width = Math.Abs(selectionStart.X - _selectionEndPoint.X);
-            double height = Math.Abs(selectionStart.Y - _selectionEndPoint.Y);
+            if (selectionArea == null) return;
+
+            double clampedStartX = Math.Max(0, Math.Min(ContentArea.ActualWidth, selectionStart.X));
+            double clampedStartY = Math.Max(0, Math.Min(ContentArea.ActualHeight, selectionStart.Y));
+
+            double left = Math.Min(clampedStartX, _selectionEndPoint.X);
+            double top = Math.Min(clampedStartY, _selectionEndPoint.Y);
+            double width = Math.Abs(clampedStartX - _selectionEndPoint.X);
+            double height = Math.Abs(clampedStartY - _selectionEndPoint.Y);
 
             selectionArea.Margin = new Thickness(left, top, 0, 0);
             selectionArea.Width = width;
             selectionArea.Height = height;
-
-            if (selectionArea.ActualWidth > 0 && selectionArea.ActualHeight > 0) {
-                selectionArea.Clip = Geometry.Parse(Window_Corner(selectionArea.ActualHeight, selectionArea.ActualWidth,
-                    Math.Min(Math.Min(selectionArea.ActualHeight * 0.3, selectionArea.ActualWidth * 0.3), squircle_radius), 1));
-            }
         }
 
         private void UpdateSelectedItems() {
-            ListView activeListView = FILEINFOMATION.Visibility == Visibility.Visible ? FILEINFOMATION : GridViewContainer;
+            if (selectionArea == null) return;
+
+            ListView activeListView = GetActiveListView();
             Rect selectionRect = new Rect(selectionArea.Margin.Left, selectionArea.Margin.Top, selectionArea.Width, selectionArea.Height);
+            bool ctrlHeld = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
 
-            foreach (MyStruct item in activeListView.ItemsSource) {
-                var container = activeListView.ItemContainerGenerator.ContainerFromItem(item) as ListViewItem;
+            bool changed = false;
+            BeginSelectionBatch();
+            try {
+                foreach (MyStruct item in activeListView.Items) {
+                    var container = activeListView.ItemContainerGenerator.ContainerFromItem(item) as ListViewItem;
+                    if (container == null) {
+                        continue;
+                    }
 
-                if (container != null) {
                     Point itemTopLeft = container.TranslatePoint(new Point(0, 0), ContentArea);
                     Rect itemRect = new Rect(itemTopLeft, new Size(container.ActualWidth, container.ActualHeight));
 
-                    if (selectionRect.IntersectsWith(itemRect)) {
-                        if (!item.IsSelected) item.IsSelected = true;
-                    } else {
-                        if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) {
-                            if (item.IsSelected) item.IsSelected = false;
-                        }
+                    bool intersects = selectionRect.IntersectsWith(itemRect);
+                    bool shouldBeSelected = ctrlHeld
+                        ? (marqueeInitialSelection.Contains(item) ? !intersects : intersects)
+                        : intersects;
+
+                    if (item.IsSelected != shouldBeSelected) {
+                        item.IsSelected = shouldBeSelected;
+                        changed = true;
                     }
                 }
+            } finally {
+                EndSelectionBatch(changed);
             }
-        }
-
-        private ScrollViewer GetScrollViewer(DependencyObject depObj) {
-            if (depObj is ScrollViewer) return depObj as ScrollViewer;
-
-            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(depObj); i++) {
-                var child = VisualTreeHelper.GetChild(depObj, i);
-                var result = GetScrollViewer(child);
-                if (result != null) return result;
-            }
-            return null;
         }
 
         private void AutoScrollTimer_Tick(object sender, EventArgs e) {
@@ -133,16 +195,14 @@ namespace WinFinder.Controls {
                 return;
             }
 
-            ListView activeListView = FILEINFOMATION.Visibility == Visibility.Visible ? FILEINFOMATION : GridViewContainer;
-            ScrollViewer scrollViewer = GetScrollViewer(activeListView);
+            ListView activeListView = GetActiveListView();
+            ScrollViewer scrollViewer = FindVisualChild<ScrollViewer>(activeListView);
             if (scrollViewer == null) return;
 
-            double scrollAmount = _autoScrollSpeed * (_autoScrollTimer.Interval.TotalSeconds);
-            double newOffset = scrollViewer.VerticalOffset + scrollAmount;
-
-            newOffset = Math.Max(0, Math.Min(scrollViewer.ScrollableHeight, newOffset));
+            double scrollAmount = _autoScrollSpeed * _autoScrollTimer.Interval.TotalSeconds;
+            double newOffset = Math.Max(0, Math.Min(scrollViewer.ScrollableHeight, scrollViewer.VerticalOffset + scrollAmount));
             double actualScrolledDistance = newOffset - scrollViewer.VerticalOffset;
-            if (Math.Abs(actualScrolledDistance) < 1) return;
+            if (Math.Abs(actualScrolledDistance) < 0.5) return;
 
             scrollViewer.ScrollToVerticalOffset(newOffset);
             selectionStart.Y -= actualScrolledDistance;
@@ -152,39 +212,89 @@ namespace WinFinder.Controls {
         }
 
         private void ContentGrid_MouseUp(object sender, MouseButtonEventArgs e) {
-            if (!isSelecting || selectionArea == null) return;
+            isDraggingItems = false;
+            if (isSelecting || isPendingMarquee) {
+                EndMarqueeSelection();
+            }
+        }
 
-            ContentArea.ReleaseMouseCapture();
+        private void ContentArea_LostMouseCapture(object sender, MouseEventArgs e) {
+            if (isSelecting || isPendingMarquee) {
+                EndMarqueeSelection();
+            }
+        }
+
+        private void EndMarqueeSelection() {
+            isPendingMarquee = false;
             isSelecting = false;
+            marqueeInitialSelection.Clear();
 
-            if (_autoScrollTimer.IsEnabled) {
+            if (_autoScrollTimer != null && _autoScrollTimer.IsEnabled) {
                 _autoScrollTimer.Stop();
             }
 
-            ContentArea.Children.Remove(selectionArea);
+            if (ContentArea.IsMouseCaptured) {
+                ContentArea.ReleaseMouseCapture();
+            }
+
+            if (selectionArea != null) {
+                ContentArea.Children.Remove(selectionArea);
+                selectionArea = null;
+            }
         }
 
         private void ContentArea_MouseWheel(object sender, MouseWheelEventArgs e) {
+            // Ctrl + MouseWheel zooms Grid View tile size smoothly.
+            if (ViewMode == PaneViewMode.Grid && (Keyboard.Modifiers & ModifierKeys.Control) != 0) {
+                ZoomGrid(e.Delta > 0 ? 12 : -12);
+                e.Handled = true;
+                return;
+            }
+
             if (!isSelecting) {
                 return;
             }
 
-            ListView activeListView = FILEINFOMATION.Visibility == Visibility.Visible ? FILEINFOMATION : GridViewContainer;
-            ScrollViewer scrollViewer = GetScrollViewer(activeListView);
+            ListView activeListView = GetActiveListView();
+            ScrollViewer scrollViewer = FindVisualChild<ScrollViewer>(activeListView);
             if (scrollViewer == null) return;
 
-            double newOffset = scrollViewer.VerticalOffset - e.Delta;
-            newOffset = Math.Max(0, Math.Min(scrollViewer.ScrollableHeight, newOffset));
+            double newOffset = Math.Max(0, Math.Min(scrollViewer.ScrollableHeight, scrollViewer.VerticalOffset - e.Delta));
             double actualScrolledDistance = newOffset - scrollViewer.VerticalOffset;
-            if (Math.Abs(actualScrolledDistance) < 1) return;
+            if (Math.Abs(actualScrolledDistance) < 0.5) return;
 
             scrollViewer.ScrollToVerticalOffset(newOffset);
-
             selectionStart.Y -= actualScrolledDistance;
             UpdateSelectionBox();
             UpdateSelectedItems();
 
             e.Handled = true;
+        }
+
+        private static bool IsChromeOrHeaderHit(DependencyObject source) {
+            DependencyObject current = source;
+            while (current != null) {
+                if (current is GridViewColumnHeader
+                    || current is ScrollBar
+                    || current is Thumb
+                    || current is ButtonBase
+                    || current is TextBox) {
+                    return true;
+                }
+                current = VisualTreeHelper.GetParent(current);
+            }
+            return false;
+        }
+
+        private static T FindAncestor<T>(DependencyObject source) where T : DependencyObject {
+            DependencyObject current = source;
+            while (current != null) {
+                if (current is T match) {
+                    return match;
+                }
+                current = VisualTreeHelper.GetParent(current);
+            }
+            return null;
         }
     }
 }

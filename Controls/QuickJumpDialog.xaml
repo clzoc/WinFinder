@@ -1,0 +1,101 @@
+<Window x:Class="WinFinder.Controls.QuickJumpDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:WinFinder.Controls"
+        xmlns:utils="clr-namespace:WinFinder.Utilities"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Width="600"
+        MaxHeight="520"
+        SizeToContent="Height"
+        PreviewKeyDown="Dialog_PreviewKeyDown"
+        Deactivated="Dialog_Deactivated">
+    <controls:SquircleBorder x:Name="ShellBorder"
+                             Margin="14"
+                             CornerRadius="16"
+                             Background="{DynamicResource MenuBackgroundBrush}"
+                             BorderBrush="{DynamicResource MenuBorderBrush}"
+                             BorderThickness="1">
+        <controls:SquircleBorder.Effect>
+            <DropShadowEffect Color="#000000" Opacity="0.32" BlurRadius="24" ShadowDepth="6" Direction="270"/>
+        </controls:SquircleBorder.Effect>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="1"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Search Input Row -->
+            <Grid Grid.Row="0" Margin="14,12,14,12" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="32"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Path Grid.Column="0"
+                      Data="M 9.2,1.8 L 3.4,8.8 H 7.9 L 6.7,14.2 L 12.6,7.0 H 8.1 Z"
+                      Stroke="{DynamicResource AccentBrush}"
+                      StrokeThickness="1.5"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"
+                      StrokeLineJoin="Round"
+                      Width="17"
+                      Height="17"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"/>
+
+                <Grid Grid.Column="1" VerticalAlignment="Center" Margin="4,0,8,0">
+                    <TextBlock x:Name="PlaceholderText"
+                               Text="{x:Static utils:LocalizationStrings.QuickJumpPlaceholder}"
+                               Foreground="{DynamicResource MutedTextBrush}"
+                               FontFamily="Microsoft YaHei UI"
+                               FontSize="15.5"
+                               VerticalAlignment="Center"
+                               IsHitTestVisible="False"
+                               TextTrimming="CharacterEllipsis"/>
+                    <TextBox x:Name="QueryBox"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Foreground="{DynamicResource PrimaryTextBrush}"
+                             CaretBrush="{DynamicResource AccentBrush}"
+                             FontFamily="Microsoft YaHei UI"
+                             FontSize="15.5"
+                             VerticalContentAlignment="Center"
+                             Padding="0"
+                             TextChanged="QueryBox_TextChanged"/>
+                </Grid>
+
+                <controls:SquircleBorder Grid.Column="2"
+                                         CornerRadius="8"
+                                         Padding="7,3"
+                                         Background="{DynamicResource SubtleSurfaceBrush}"
+                                         VerticalAlignment="Center">
+                    <TextBlock Text="ESC"
+                               Foreground="{DynamicResource MutedTextBrush}"
+                               FontFamily="Consolas, Microsoft YaHei UI"
+                               FontSize="11.5"
+                               FontWeight="SemiBold"/>
+                </controls:SquircleBorder>
+            </Grid>
+
+            <Border Grid.Row="1" Background="{DynamicResource DividerBrush}"/>
+
+            <!-- Results List -->
+            <ScrollViewer x:Name="ResultsScroller"
+                          Grid.Row="2"
+                          MaxHeight="390"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Padding="8,8,8,10">
+                <StackPanel x:Name="ResultsPanel"/>
+            </ScrollViewer>
+        </Grid>
+    </controls:SquircleBorder>
+</Window>

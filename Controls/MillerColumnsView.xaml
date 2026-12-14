@@ -1,0 +1,18 @@
+<UserControl x:Class="WinFinder.Controls.MillerColumnsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             mc:Ignorable="d"
+             d:DesignHeight="420" d:DesignWidth="760"
+             Focusable="True"
+             PreviewKeyDown="MillerColumnsView_PreviewKeyDown">
+    <Grid x:Name="RootGrid" Background="{DynamicResource PaneBackgroundBrush}">
+        <ScrollViewer x:Name="HorizontalScroller"
+                      HorizontalScrollBarVisibility="Auto"
+                      VerticalScrollBarVisibility="Disabled"
+                      PreviewMouseWheel="HorizontalScroller_PreviewMouseWheel">
+            <StackPanel x:Name="ColumnsPanel" Orientation="Horizontal"/>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

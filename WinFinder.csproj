@@ -161,6 +161,8 @@
     <Reference Include="System.Configuration" />
     <Reference Include="System.Data" />
     <Reference Include="System.Data.OracleClient" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Diagnostics.DiagnosticSource, Version=9.0.0.6, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>packages\System.Diagnostics.DiagnosticSource.9.0.6\lib\net462\System.Diagnostics.DiagnosticSource.dll</HintPath>
     </Reference>
@@ -256,12 +258,90 @@
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
+    <Page Include="Controls\BatchRenameDialog.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Controls\MillerColumnsView.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Controls\PreviewPanel.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Controls\PreferencesDialog.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Controls\QuickJumpDialog.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Controls\FolderCompareDialog.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Controls\DuplicateFinderDialog.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Controls\DiskSpaceAnalyzerDialog.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Controls\ImageConvertDialog.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
     <Compile Include="App.xaml.cs">
       <DependentUpon>App.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="Controls\BatchRenameDialog.xaml.cs">
+      <DependentUpon>BatchRenameDialog.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="Controls\MillerColumnsView.xaml.cs">
+      <DependentUpon>MillerColumnsView.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="Controls\PreviewPanel.xaml.cs">
+      <DependentUpon>PreviewPanel.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="Controls\PreferencesDialog.xaml.cs">
+      <DependentUpon>PreferencesDialog.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="Controls\QuickJumpDialog.xaml.cs">
+      <DependentUpon>QuickJumpDialog.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="Controls\FolderCompareDialog.xaml.cs">
+      <DependentUpon>FolderCompareDialog.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="Controls\DuplicateFinderDialog.xaml.cs">
+      <DependentUpon>DuplicateFinderDialog.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="Controls\DiskSpaceAnalyzerDialog.xaml.cs">
+      <DependentUpon>DiskSpaceAnalyzerDialog.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="Controls\ImageConvertDialog.xaml.cs">
+      <DependentUpon>ImageConvertDialog.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="Controls\SquircleBorder.cs" />
+    <Compile Include="Controls\ThemedDialog.cs" />
     <Compile Include="Controls\ThemedSvgIcon.cs" />
     <Compile Include="Controls\WorkspacePane.xaml.cs">
+      <DependentUpon>WorkspacePane.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="Controls\WorkspacePane.Actions.cs">
       <DependentUpon>WorkspacePane.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
@@ -281,6 +361,10 @@
       <DependentUpon>WorkspacePane.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="Controls\WorkspacePane.Tabs.cs">
+      <DependentUpon>WorkspacePane.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="Controls\WorkspacePane.Thumbnails.cs">
       <DependentUpon>WorkspacePane.xaml</DependentUpon>
       <SubType>Code</SubType>
@@ -288,6 +372,7 @@
     <Compile Include="Backend\ExplorerModels.cs" />
     <Compile Include="Backend\ExplorerProviders.cs" />
     <Compile Include="Backend\ExplorerBackend.cs" />
+    <Compile Include="Backend\FileOperationsService.cs" />
     <Compile Include="Backend\PdfiumThumbnailRenderer.cs" />
     <Compile Include="Backend\ThumbnailClientModels.cs" />
     <Compile Include="Backend\ThumbnailClientService.cs" />
@@ -298,9 +383,22 @@
       <DependentUpon>MainWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="Utilities\AppSettings.cs" />
+    <Compile Include="Utilities\BatchRenameEngine.cs" />
+    <Compile Include="Utilities\CodeSyntaxHighlighter.cs" />
+    <Compile Include="Utilities\DiskSpaceAnalyzer.cs" />
     <Compile Include="Utilities\EverythingApi.cs" />
+    <Compile Include="Utilities\ImageBatchConverter.cs" />
+    <Compile Include="Utilities\FileMetadataStore.cs" />
+    <Compile Include="Utilities\FileGroupingHelper.cs" />
+    <Compile Include="Utilities\FileOperationUndoManager.cs" />
+    <Compile Include="Utilities\FolderCompareEngine.cs" />
+    <Compile Include="Utilities\FolderIconFactory.cs" />
+    <Compile Include="Utilities\DuplicateFinderEngine.cs" />
     <Compile Include="Utilities\LocalizationStrings.cs" />
+    <Compile Include="Utilities\NavigationHistory.cs" />
     <Compile Include="Utilities\PlaceholderIconFactory.cs" />
+    <Compile Include="Utilities\SquircleGeometry.cs" />
     <Compile Include="Utilities\SvgThumbnailHelper.cs" />
     <Compile Include="Models\MyStruct.cs" />
     <Compile Include="Utilities\NaturalStringComparer.cs" />

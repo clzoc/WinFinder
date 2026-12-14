@@ -106,9 +106,10 @@ namespace WinFinder.Backend {
 
         private sealed class TextThumbnailProvider : IThumbnailProvider {
             private static readonly HashSet<string> TextFormats = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-                "BAT", "H", "LICENSE", "README", "TXT", "XML", "XAML", "LOG", "CUB", "CSS",
-                "CSV", "IPYNB", "GBS", "PDB", "PY", "CPP", "HTML", "C", "AHK", "MD",
-                "YAML", "JSON", "JS", "TS"
+                "BAT", "H", "HPP", "LICENSE", "README", "TXT", "XML", "XAML", "LOG", "CUB", "CSS",
+                "CSV", "IPYNB", "GBS", "PY", "CPP", "CC", "HTML", "HTM", "C", "CS", "CSPROJ", "SLN",
+                "AHK", "MD", "YAML", "YML", "TOML", "JSON", "JS", "JSX", "TS", "TSX", "PS1", "SH",
+                "SQL", "JAVA", "GO", "RS", "RB", "PHP", "LUA", "KT", "SWIFT", "CONFIG", "TEX", "BIB"
             };
 
             public ThumbnailResult TryGetThumbnail(ThumbnailRequest request, ThumbnailPathIdentity identity, ThumbnailProviderContext context) {
@@ -280,12 +281,12 @@ namespace WinFinder.Backend {
             "DLL", "BIN", "DAT", "BBL", "PFS", "EXE", "SYS"
         };
 
-        public static BitmapSource Folder => FolderIcon.Value;
+        public static BitmapSource Folder => FolderIconFactory.GetFolderIcon(null, FileTagColor.None);
         public static BitmapSource GenericFileIcon => GenericFileIconLazy.Value;
 
         public static ThumbnailResult TryGetStaticIcon(string format, bool isDirectory, string cacheKey) {
             if (isDirectory) {
-                return ThumbnailResult.Fallback(FolderIcon.Value, ThumbnailResultSource.GenericIcon, cacheKey);
+                return ThumbnailResult.Fallback(FolderIconFactory.GetFolderIcon(null, FileTagColor.None), ThumbnailResultSource.GenericIcon, cacheKey);
             }
 
             string normalizedFormat = ThumbnailPathTools.NormalizeFormat(format);

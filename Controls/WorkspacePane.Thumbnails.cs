@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Controls;
@@ -29,30 +28,51 @@ namespace WinFinder.Controls {
             }
 
             ItemCollection viewItems;
-            int rowIndex = (int)Math.Floor(offsetScroll / 30);
+            int startIndex;
+            int windowCount;
+
             if (GridViewContainer.IsVisible) {
-                int rowIndexGrid = (int)Math.Floor(offsetScroll / gridHeight);
-                rowIndex = rowIndexGrid * (isZoom == 0 ? 8 : 17);
+                double viewportWidth = GridViewContainer.ActualWidth > 20 ? GridViewContainer.ActualWidth - 24 : 600;
+                double viewportHeight = GridViewContainer.ActualHeight > 20 ? GridViewContainer.ActualHeight : 500;
+                double effectiveTileWidth = Math.Max(64, GridTileWidth + 8);
+                double effectiveTileHeight = Math.Max(80, GridTileHeight + 8);
+
+                int columnsPerRow = Math.Max(1, (int)Math.Floor(viewportWidth / effectiveTileWidth));
+                int firstVisibleRow = Math.Max(0, (int)Math.Floor(offsetScroll / effectiveTileHeight) - 1);
+                int visibleRows = Math.Max(3, (int)Math.Ceiling(viewportHeight / effectiveTileHeight) + 3);
+
+                startIndex = firstVisibleRow * columnsPerRow;
+                windowCount = Math.Min(180, visibleRows * columnsPerRow);
                 viewItems = GridViewContainer.Items;
             } else {
+                double viewportHeight = FILEINFOMATION.ActualHeight > 20 ? FILEINFOMATION.ActualHeight : 500;
+                int firstVisibleRow = Math.Max(0, (int)Math.Floor(offsetScroll / fileHeight) - 4);
+                int visibleRows = Math.Max(24, (int)Math.Ceiling(viewportHeight / fileHeight) + 16);
+
+                startIndex = firstVisibleRow;
+                windowCount = Math.Min(140, visibleRows);
                 viewItems = FILEINFOMATION.Items;
             }
 
             var workItems = new List<ThumbnailWorkItem>();
             int itemCount = viewItems.Count;
-            for (int i = 0; i < 136; i++) {
-                int localIndex = i + rowIndex;
-                if (localIndex < 0 || localIndex >= itemCount) {
-                    continue;
-                }
+            int endIndex = Math.Min(itemCount, startIndex + windowCount);
 
+            for (int localIndex = startIndex; localIndex < endIndex; localIndex++) {
                 if (!(viewItems[localIndex] is MyStruct item) || item.ThumbLoaded || item.ThumbLoading) {
                     continue;
                 }
 
-                bool isDirectory = string.Equals(item.X2, LocalizationStrings.FolderType, StringComparison.OrdinalIgnoreCase);
+                bool isDirectory = item.IsDirectory || string.Equals(item.X2, LocalizationStrings.FolderType, StringComparison.OrdinalIgnoreCase);
+                if (isDirectory) {
+                    if (item.S0 == null) {
+                        item.S0 = FolderIconFactory.GetFolderIcon(GetItemFullPath(item), item.TagColor);
+                    }
+                    item.ThumbLoaded = true;
+                    continue;
+                }
                 if (item.S0 == null) {
-                    item.S0 = PlaceholderIconFactory.GetPlaceholder(item.X2, isDirectory);
+                    item.S0 = PlaceholderIconFactory.GetPlaceholder(item.X2, isDirectory: false);
                 }
 
                 string fullPath = GetItemFullPath(item);
@@ -101,7 +121,7 @@ namespace WinFinder.Controls {
             try {
                 await thumbnailConcurrency.WaitAsync(workItem.CancellationToken);
                 try {
-                    LoadThumbnail(workItem);
+                    await Task.Run(() => LoadThumbnail(workItem), workItem.CancellationToken);
                 } finally {
                     thumbnailConcurrency.Release();
                 }

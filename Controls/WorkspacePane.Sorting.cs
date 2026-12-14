@@ -4,102 +4,188 @@ using System.Diagnostics;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Media;
 using WinFinder.Utilities;
 
 namespace WinFinder.Controls {
     public partial class WorkspacePane {
-        private void GridViewColumnHeader_Click(object sender, RoutedEventArgs e) {
-            if (!(sender is ListView view)) {
-                return;
-            }
-            if (e.OriginalSource is GridViewColumnHeader header) {
-                GridViewColumn clickedColumn = header.Column;
-                TextBlock bt = header.Content as TextBlock;
-                if (clickedColumn != null) {
-                    TextBlock dt;
-                    if (clickedColumn.CellTemplate.LoadContent().ToString() == "System.Windows.Controls.StackPanel") {
-                        StackPanel sk = clickedColumn.CellTemplate.LoadContent() as StackPanel;
-                        dt = sk.Children[1] as TextBlock;
-                    } else if (clickedColumn.CellTemplate.LoadContent().ToString() == "System.Windows.Controls.Grid") {
-                        Grid sk = clickedColumn.CellTemplate.LoadContent() as Grid;
-                        dt = sk.Children[0] as TextBlock;
-                    } else {
-                        dt = clickedColumn.CellTemplate.LoadContent() as TextBlock;
-                    }
-                    System.Windows.Data.Binding myBinding;
-                    if (bt.Text == LocalizationStrings.ColumnSizeHeader) {
-                        myBinding = BindingOperations.GetBinding(dt, TagProperty);
-                    } else {
-                        myBinding = BindingOperations.GetBinding(dt, TextBlock.TextProperty);
-                    }
-                    string bindingProperty = myBinding?.Path.Path;
-                    if (bindingProperty == null) {
-                        bindingProperty = header.Tag.ToString();
-                        if (string.IsNullOrEmpty(bindingProperty)) {
-                            return;
-                        }
-                    }
+        private string currentSortProperty = nameof(MyStruct.X0);
+        private ListSortDirection currentSortDirection = ListSortDirection.Ascending;
+        private PaneViewMode viewMode = PaneViewMode.List;
+        private FileGroupMode currentGroupMode = FileGroupMode.None;
 
-                    SortDescriptionCollection sdc = view.Items.SortDescriptions;
+        public string CurrentSortProperty => currentSortProperty;
+        public ListSortDirection CurrentSortDirection => currentSortDirection;
+        public FileGroupMode CurrentGroupMode => currentGroupMode;
 
-                    ListSortDirection sortDirection = ListSortDirection.Descending;
-                    foreach (var sd in sdc) {
-                        if (sd.PropertyName.Equals(bindingProperty)) {
-                            sortDirection = (ListSortDirection)(((int)sd.Direction) ^ 1);
-                            sdc.Remove(sd);
-                            break;
-                        }
-                    }
+        public void SetGroupMode(FileGroupMode mode) {
+            if (currentGroupMode == mode) return;
+            currentGroupMode = mode;
+            OnPropertyChanged(nameof(CurrentGroupMode));
+            ApplyGrouping();
+            ScheduleVisibleThumbnailLoad(ListInfo.Count, preserveScrollOffset: true);
+        }
 
-                    sdc.Insert(0, new SortDescription(bindingProperty, sortDirection));
-
-                    if (CollectionViewSource.GetDefaultView(view.ItemsSource) is ListCollectionView collectionView) {
-                        collectionView.SortDescriptions.Clear();
-                        collectionView.CustomSort = NaturalStringComparer.CreateComparerForProperty(bindingProperty, sortDirection);
-
-                        if (timer.IsEnabled) {
-                            timer.Stop();
-                        }
-                        timer.Start();
+        private void ApplyGrouping() {
+            FileGroupingHelper.ApplyGroupKeys(ListInfo, currentGroupMode);
+            if (CollectionViewSource.GetDefaultView(ListInfo) is ListCollectionView lcv) {
+                using (lcv.DeferRefresh()) {
+                    lcv.GroupDescriptions.Clear();
+                    if (currentGroupMode != FileGroupMode.None) {
+                        lcv.GroupDescriptions.Add(new PropertyGroupDescription(nameof(MyStruct.GroupKey)));
                     }
                 }
             }
         }
 
+        public PaneViewMode ViewMode {
+            get => viewMode;
+            private set {
+                if (viewMode != value) {
+                    viewMode = value;
+                    OnPropertyChanged(nameof(ViewMode));
+                }
+            }
+        }
+
+        public void SetInitialViewMode(PaneViewMode mode) {
+            viewMode = mode;
+            if (IsLoaded) {
+                ApplyViewModeVisuals();
+            }
+        }
+
+        public void SetViewMode(PaneViewMode mode) {
+            ViewMode = mode;
+            ApplyViewModeVisuals();
+        }
+
+        public void SortBy(string propertyName, ListSortDirection direction) {
+            if (string.IsNullOrWhiteSpace(propertyName)) {
+                return;
+            }
+
+            currentSortProperty = propertyName;
+            currentSortDirection = direction;
+            ApplyNaturalSort(currentSortProperty, currentSortDirection);
+            UpdateSortHeaderIndicators();
+            ScheduleVisibleThumbnailLoad(ListInfo.Count, preserveScrollOffset: true);
+        }
+
+        private void GridViewColumnHeader_Click(object sender, RoutedEventArgs e) {
+            if (!(e.OriginalSource is GridViewColumnHeader header) || header.Column == null) {
+                return;
+            }
+
+            string bindingProperty = header.Tag as string;
+            if (string.IsNullOrWhiteSpace(bindingProperty)) {
+                return;
+            }
+
+            ListSortDirection nextDirection;
+            if (string.Equals(currentSortProperty, bindingProperty, StringComparison.Ordinal)) {
+                nextDirection = currentSortDirection == ListSortDirection.Ascending
+                    ? ListSortDirection.Descending
+                    : ListSortDirection.Ascending;
+            } else {
+                // Date & Size default to descending on first click (newest / largest first), like Finder.
+                nextDirection = (bindingProperty == nameof(MyStruct.X1) || bindingProperty == nameof(MyStruct.X4))
+                    ? ListSortDirection.Descending
+                    : ListSortDirection.Ascending;
+            }
+
+            SortBy(bindingProperty, nextDirection);
+        }
+
         private void ApplyNaturalSort(string property, ListSortDirection direction) {
             if (CollectionViewSource.GetDefaultView(ListInfo) is ListCollectionView lcv) {
+                lcv.SortDescriptions.Clear();
                 lcv.CustomSort = NaturalStringComparer.CreateComparerForProperty(property, direction);
             }
         }
 
-        private void ViewListView_Click(object sender, RoutedEventArgs e) {
-            GridViewContainer.Visibility = Visibility.Collapsed;
-            FILEINFOMATION.Visibility = Visibility.Visible;
-            headerline.Visibility = Visibility.Visible;
+        private void UpdateSortHeaderIndicators() {
+            string arrow = currentSortDirection == ListSortDirection.Ascending ? " ▲" : " ▼";
 
-            EnsureSelectedItemsVisible(FILEINFOMATION);
+            if (NameHeaderText != null) {
+                NameHeaderText.Text = LocalizationStrings.ColumnNameHeader + (currentSortProperty == nameof(MyStruct.X0) ? arrow : string.Empty);
+                NameHeaderText.Foreground = currentSortProperty == nameof(MyStruct.X0) ? palette.PrimaryText : palette.SecondaryText;
+            }
+            if (DateHeaderText != null) {
+                DateHeaderText.Text = LocalizationStrings.ColumnDateHeader + (currentSortProperty == nameof(MyStruct.X1) ? arrow : string.Empty);
+                DateHeaderText.Foreground = currentSortProperty == nameof(MyStruct.X1) ? palette.PrimaryText : palette.SecondaryText;
+            }
+            if (TypeHeaderText != null) {
+                TypeHeaderText.Text = LocalizationStrings.ColumnTypeHeader + (currentSortProperty == nameof(MyStruct.X2) ? arrow : string.Empty);
+                TypeHeaderText.Foreground = currentSortProperty == nameof(MyStruct.X2) ? palette.PrimaryText : palette.SecondaryText;
+            }
+            if (SizeHeaderText != null) {
+                SizeHeaderText.Text = LocalizationStrings.ColumnSizeHeader + (currentSortProperty == nameof(MyStruct.X4) ? arrow : string.Empty);
+                SizeHeaderText.Foreground = currentSortProperty == nameof(MyStruct.X4) ? palette.PrimaryText : palette.SecondaryText;
+            }
+        }
+
+        public void ShowColumnView() {
+            SetViewMode(PaneViewMode.Columns);
+        }
+
+        private void ViewListView_Click(object sender, RoutedEventArgs e) {
+            SetViewMode(PaneViewMode.List);
         }
 
         private void ViewGridView_Click(object sender, RoutedEventArgs e) {
-            FILEINFOMATION.Visibility = Visibility.Collapsed;
-            GridViewContainer.Visibility = Visibility.Visible;
-            headerline.Visibility = Visibility.Collapsed;
-
-            EnsureSelectedItemsVisible(GridViewContainer);
+            SetViewMode(PaneViewMode.Grid);
         }
 
-        private void EnsureSelectedItemsVisible(System.Windows.Controls.ListView listView) {
-            if (listView.Items.Count == 0) return;
+        private void ApplyViewModeVisuals() {
+            bool isList = viewMode == PaneViewMode.List;
+            bool isGrid = viewMode == PaneViewMode.Grid;
+            bool isColumns = viewMode == PaneViewMode.Columns;
+
+            // Columns view displays real folder hierarchies; when in Search/Flat/Tag view, show List view cleanly.
+            bool showColumnsNow = isColumns && !IsSearchMode && !IsFlatViewMode && !IsTagCollectionMode;
+
+            if (FILEINFOMATION != null) {
+                FILEINFOMATION.Visibility = (isList || (isColumns && !showColumnsNow)) ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (GridViewContainer != null) {
+                GridViewContainer.Visibility = isGrid ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (MillerColumnsHost != null) {
+                MillerColumnsHost.Visibility = showColumnsNow ? Visibility.Visible : Visibility.Collapsed;
+                if (showColumnsNow && !string.IsNullOrWhiteSpace(pwd)) {
+                    MillerColumnsHost.ShowHiddenFiles = ShowHiddenFiles;
+                    MillerColumnsHost.LoadPath(pwd);
+                }
+            }
+            if (headerline != null) {
+                headerline.Visibility = (FILEINFOMATION != null && FILEINFOMATION.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (GridZoomControls != null) {
+                GridZoomControls.Visibility = isGrid ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            if (!showColumnsNow) {
+                ListView activeView = isGrid ? GridViewContainer : FILEINFOMATION;
+                if (activeView != null) {
+                    EnsureSelectedItemsVisible(activeView);
+                    ScrollViewer sv = FindVisualChild<ScrollViewer>(activeView);
+                    offsetScroll = sv?.VerticalOffset ?? 0;
+                    ScheduleVisibleThumbnailLoad(ListInfo.Count, preserveScrollOffset: true);
+                }
+            }
+        }
+
+        private void EnsureSelectedItemsVisible(ListView listView) {
+            if (listView == null || listView.Items.Count == 0) return;
 
             var selectedItem = ListInfo.FirstOrDefault(item => item.IsSelected);
 
             if (selectedItem != null) {
                 try {
                     listView.ScrollIntoView(selectedItem);
-                    if (listView.ItemContainerGenerator.ContainerFromItem(selectedItem) is System.Windows.Controls.ListViewItem item) {
+                    if (listView.ItemContainerGenerator.ContainerFromItem(selectedItem) is ListViewItem item) {
                         item.BringIntoView();
                     }
                 } catch (Exception ex) {
@@ -124,23 +210,6 @@ namespace WinFinder.Controls {
                 if (childItem != null) return childItem;
             }
             return null;
-        }
-
-        private static T GetVisualChild<T>(DependencyObject parent) where T : Visual {
-            T child = default(T);
-
-            int numVisuals = VisualTreeHelper.GetChildrenCount(parent);
-            for (int i = 0; i < numVisuals; i++) {
-                Visual v = (Visual)VisualTreeHelper.GetChild(parent, i);
-                child = v as T;
-                if (child == null) {
-                    child = GetVisualChild<T>(v);
-                }
-                if (child != null) {
-                    break;
-                }
-            }
-            return child;
         }
     }
 }
