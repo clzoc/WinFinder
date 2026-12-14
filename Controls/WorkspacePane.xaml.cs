@@ -587,13 +587,25 @@ namespace WinFinder.Controls {
             ExtraInfo.Foreground = palette.SecondaryText;
         }
 
-        private void ApplyBreadcrumbHoverStyle(SquircleBorder element) {
+        private void ApplyBreadcrumbHoverStyle(SquircleBorder element, Brush hoverBrush = null, Brush hoverBorderBrush = null) {
             var style = new Style(typeof(SquircleBorder));
+            style.Setters.Add(new Setter(SquircleBorder.BackgroundProperty, Brushes.Transparent));
+            if (hoverBorderBrush != null) {
+                style.Setters.Add(new Setter(SquircleBorder.BorderBrushProperty, Brushes.Transparent));
+            }
             var trigger = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            trigger.Setters.Add(new Setter(SquircleBorder.BackgroundProperty, palette.BreadcrumbHoverBackground));
+            trigger.Setters.Add(new Setter(SquircleBorder.BackgroundProperty, hoverBrush ?? palette.BreadcrumbHoverBackground));
+            if (hoverBorderBrush != null) {
+                trigger.Setters.Add(new Setter(SquircleBorder.BorderBrushProperty, hoverBorderBrush));
+            }
             style.Triggers.Add(trigger);
+
+            element.ClearValue(SquircleBorder.BackgroundProperty);
+            if (hoverBorderBrush != null) {
+                element.ClearValue(SquircleBorder.BorderBrushProperty);
+                element.BorderThickness = new Thickness(1);
+            }
             element.Style = style;
-            element.SetCurrentValue(SquircleBorder.BackgroundProperty, Brushes.Transparent);
             element.Cursor = Cursors.Hand;
         }
 
@@ -1589,8 +1601,11 @@ namespace WinFinder.Controls {
 
             var sublistPanel = new StackPanel { Orientation = Orientation.Vertical };
 
+            SquircleBorder currentBranchItem = null;
             foreach (var dir in subDirs) {
-                bool isCurrentBranch = pwd.StartsWith(dir.FullPath, StringComparison.OrdinalIgnoreCase);
+                string dirNorm = dir.FullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                bool isCurrentBranch = PathsEqual(pwd, dir.FullPath)
+                    || pwd.StartsWith(dirNorm + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
                 var rowContent = new StackPanel {
                     Orientation = Orientation.Horizontal,
@@ -1622,21 +1637,28 @@ namespace WinFinder.Controls {
 
                 var itemBorder = new SquircleBorder {
                     Height = 33,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
                     CornerRadius = 12.5,
                     Padding = new Thickness(7, 0, 10, 0),
                     Margin = new Thickness(0, 1, 0, 1),
                     Tag = dir.FullPath,
                     Child = rowContent,
-                    Background = isCurrentBranch ? palette.ListSelectedBackground : Brushes.Transparent,
                     Cursor = Cursors.Hand
                 };
 
-                if (!isCurrentBranch) {
-                    ApplyBreadcrumbHoverStyle(itemBorder);
+                if (isCurrentBranch) {
+                    itemBorder.Background = palette.ListSelectedBackground;
+                    currentBranchItem = itemBorder;
+                } else {
+                    ApplyBreadcrumbHoverStyle(itemBorder, palette.ControlHoverBackground, palette.MenuBorder);
                 }
 
                 itemBorder.PreviewMouseLeftButtonDown += PwdBarClick;
                 sublistPanel.Children.Add(itemBorder);
+            }
+
+            if (currentBranchItem != null) {
+                currentBranchItem.Loaded += (_, __) => currentBranchItem.BringIntoView();
             }
 
             scrollViewer.Content = sublistPanel;
