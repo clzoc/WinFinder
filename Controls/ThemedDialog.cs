@@ -258,6 +258,137 @@ namespace WinFinder.Controls {
             return dialog.ShowDialog() == true;
         }
 
+        public static FileConflictResolution ShowFileConflictDialog(
+            Window owner,
+            ThemePalette palette,
+            FileConflictInfo conflict) {
+            palette = palette ?? ThemePalettes.CreateLight();
+            conflict = conflict ?? new FileConflictInfo();
+            FileConflictAction chosen = FileConflictAction.Cancel;
+
+            var dialog = CreateBaseDialog(owner, palette, 468, 250);
+            var root = new StackPanel { Margin = new Thickness(20, 18, 20, 18) };
+
+            root.Children.Add(new TextBlock {
+                Text = LocalizationStrings.ConflictDialogTitle,
+                FontFamily = new FontFamily("Microsoft YaHei UI"),
+                FontSize = 15.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = palette.PrimaryText,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+
+            root.Children.Add(new TextBlock {
+                Text = conflict.ItemName,
+                FontFamily = new FontFamily("Microsoft YaHei UI"),
+                FontSize = 13.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = palette.AccentBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 0, 12)
+            });
+
+            var compareCard = new SquircleBorder {
+                CornerRadius = 12.0,
+                Background = palette.SubtleSurface,
+                BorderBrush = palette.DividerBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+
+            var compareStack = new StackPanel();
+            string srcMeta = conflict.IsDirectory
+                ? (conflict.SourceModified?.ToString("yyyy-MM-dd HH:mm") ?? LocalizationStrings.FolderType)
+                : $"{FileOperationsService.FormatByteSize(conflict.SourceSize)}  ·  {conflict.SourceModified?.ToString("yyyy-MM-dd HH:mm") ?? ""}";
+            string dstMeta = conflict.IsDirectory
+                ? (conflict.ExistingModified?.ToString("yyyy-MM-dd HH:mm") ?? LocalizationStrings.FolderType)
+                : $"{FileOperationsService.FormatByteSize(conflict.ExistingSize)}  ·  {conflict.ExistingModified?.ToString("yyyy-MM-dd HH:mm") ?? ""}";
+
+            compareStack.Children.Add(BuildConflictMetaRow(LocalizationStrings.ConflictSourceLabel, srcMeta, palette));
+            compareStack.Children.Add(BuildConflictMetaRow(LocalizationStrings.ConflictExistingLabel, dstMeta, palette, topMargin: 6));
+            compareCard.Child = compareStack;
+            root.Children.Add(compareCard);
+
+            var applyAllCheck = new CheckBox {
+                Content = LocalizationStrings.ConflictApplyToAll,
+                FontFamily = new FontFamily("Microsoft YaHei UI"),
+                FontSize = 12.5,
+                Foreground = palette.SecondaryText,
+                Margin = new Thickness(2, 0, 0, 14),
+                Cursor = Cursors.Hand
+            };
+            root.Children.Add(applyAllCheck);
+
+            var buttonRow = new StackPanel {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+
+            Button cancelBtn = CreateActionButton(LocalizationStrings.Cancel, palette, isPrimary: false, isDanger: false);
+            cancelBtn.MinWidth = 70;
+            cancelBtn.Margin = new Thickness(0, 0, 8, 0);
+            cancelBtn.Click += (_, __) => { chosen = FileConflictAction.Cancel; dialog.DialogResult = false; };
+
+            Button skipBtn = CreateActionButton(LocalizationStrings.ConflictSkipBtn, palette, isPrimary: false, isDanger: false);
+            skipBtn.MinWidth = 70;
+            skipBtn.Margin = new Thickness(0, 0, 8, 0);
+            skipBtn.Click += (_, __) => { chosen = FileConflictAction.Skip; dialog.DialogResult = true; };
+
+            Button keepBothBtn = CreateActionButton(LocalizationStrings.ConflictKeepBothBtn, palette, isPrimary: false, isDanger: false);
+            keepBothBtn.Margin = new Thickness(0, 0, 8, 0);
+            keepBothBtn.Click += (_, __) => { chosen = FileConflictAction.KeepBoth; dialog.DialogResult = true; };
+
+            Button replaceBtn = CreateActionButton(LocalizationStrings.ConflictReplaceBtn, palette, isPrimary: true, isDanger: false);
+            replaceBtn.Click += (_, __) => { chosen = FileConflictAction.Replace; dialog.DialogResult = true; };
+
+            buttonRow.Children.Add(cancelBtn);
+            buttonRow.Children.Add(skipBtn);
+            buttonRow.Children.Add(keepBothBtn);
+            buttonRow.Children.Add(replaceBtn);
+            root.Children.Add(buttonRow);
+
+            dialog.PreviewKeyDown += (_, e) => {
+                if (e.Key == Key.Escape) {
+                    e.Handled = true;
+                    chosen = FileConflictAction.Cancel;
+                    dialog.DialogResult = false;
+                }
+            };
+
+            SetDialogBody(dialog, palette, root);
+            dialog.ShowDialog();
+            return new FileConflictResolution(chosen, applyAllCheck.IsChecked == true);
+        }
+
+        private static Grid BuildConflictMetaRow(string label, string meta, ThemePalette palette, double topMargin = 0) {
+            var g = new Grid { Margin = new Thickness(0, topMargin, 0, 0) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var lbl = new TextBlock {
+                Text = label,
+                FontFamily = new FontFamily("Microsoft YaHei UI"),
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = palette.MutedText,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var val = new TextBlock {
+                Text = meta,
+                FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+                FontSize = 12.5,
+                Foreground = palette.PrimaryText,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(lbl, 0);
+            Grid.SetColumn(val, 1);
+            g.Children.Add(lbl);
+            g.Children.Add(val);
+            return g;
+        }
+
         private static Window CreateBaseDialog(Window owner, ThemePalette palette, double width, double minHeight) {
             return new Window {
                 Owner = owner,

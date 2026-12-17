@@ -20,8 +20,8 @@
 
 前往 **[GitHub Releases 最新版本](https://github.com/clzoc/WinFinder/releases/latest)** 直接下载（Windows 10 / 11 x64，内置 `.NET Framework 4.7.2` 运行环境支持、独立缩略图服务、PDFium、FFmpeg 与 Everything 运行时）：
 
-- **`WinFinder-v0.2.0-x64-Portable.exe`**（推荐）：单文件免安装便携版，双击即用。首次运行自动完成 SHA-256 完整性校验并初始化运行环境，后续秒开；在同目录创建空文件 `.portable` 或附带 `--portable-local` 参数可将运行环境保存在可执行文件同级目录（适合 U 盘随身携带）。
-- **`WinFinder-v0.2.0-x64-Portable.zip`**：标准绿色解压版，解压后直接运行 `WinFinder.exe`。
+- **`WinFinder-v0.2.1-x64-Portable.exe`**（推荐）：单文件免安装便携版，双击即用（支持命令行传入目录或文件路径直达并自动选中）。首次运行自动完成 SHA-256 完整性校验并初始化运行环境，后续秒开；在同目录创建空文件 `.portable` 或附带 `--portable-local` 参数可将运行环境保存在可执行文件同级目录（适合 U 盘随身携带）。
+- **`WinFinder-v0.2.1-x64-Portable.zip`**：标准绿色解压版，解压后直接运行 `WinFinder.exe`。
 - **`SHA256SUMS.txt`**：发行产物 SHA-256 校验值清单。
 
 ---
@@ -123,18 +123,20 @@
 
 | 快捷键 | 功能说明 | 快捷键 | 功能说明 |
 | :--- | :--- | :--- | :--- |
-| `Ctrl+P` / `Ctrl+K` | 快速跳转与命令面板 | `Space` | 开关 Quick Look Pro 快速查看 |
+| `Ctrl+P` / `Ctrl+K` | 快速跳转与命令面板（`>` 筛选命令） | `Space` | 开关 Quick Look Pro（点图进高清灯箱） |
 | `Ctrl+1` / `2` / `3` | 切换列表 / 网格 / Miller 分栏视图 | `Ctrl+\` | 开关双窗格模式 |
 | `Ctrl+Shift+S` | 互换左右窗格目录 | `Ctrl+=` | 同步另一窗格至当前目录 |
-| `Ctrl+T` / `Ctrl+W` | 新建 / 关闭当前标签页 | `Ctrl+Tab` | 切换标签页 |
-| `Ctrl+F` | 聚焦搜索框（Everything / 当前目录） | `/` | 打开当前目录即时过滤条 |
-| `Ctrl+Shift+F` | 切换扁平视图（展开所有子目录） | `Ctrl+L` / `Alt+D` | 编辑路径栏 |
-| `Alt+←` / `→` / `↑` | 后退 / 前进 / 上一级（右键按钮看历史） | `Ctrl+B` | 加入跨目录暂存篮 |
+| `Ctrl+T` / `Ctrl+W` | 新建 / 关闭当前标签页 | `Ctrl+Shift+T` | 恢复刚关闭的标签页 |
+| `Ctrl+Tab` / `Alt+1~9` | 循环切换 / 直达第 1–9 个标签页 | `F9` / `Ctrl+Shift+E` | 显示/隐藏左侧边栏 |
+| `Ctrl+F` | 聚焦搜索框（`↓` 直选首个结果） | `/` | 打开当前目录即时过滤条 |
+| `Ctrl+Shift+F` | 切换扁平视图（展开所有子目录） | `Ctrl+L` / `Alt+D` | 编辑路径栏（`Tab` 自动补全） |
+| `Alt+←` / `→` / `↑` | 后退 / 前进 / 上一级（自动记忆位置） | `Ctrl+Enter` | 新标签打开文件夹 / 搜索结果定位所在目录 |
 | `Ctrl+Z` / `Ctrl+Y` | 撤销 / 重做文件操作 | `Ctrl+D` | 原地创建副本 |
-| `F2` / `Ctrl+M` | 重命名 / 批量重命名 | `Ctrl+Shift+I` | 反选 |
+| `F2` / `Ctrl+M` | 原地重命名（`F2` 切选区 / `Tab` 下一项）/ 批量重命名 | `Ctrl+V` / `Ctrl+Shift+V` | 粘贴文件或截图 `.png` / 粘贴文本为 `.txt` |
+| `Ctrl+B` | 加入跨目录暂存篮 | `Ctrl+Shift+I` | 反选 |
 | `Ctrl+Alt+C` | 文件夹对比与双向同步 | `Ctrl+Shift+D` | 重复文件智能查重 |
 | `Ctrl+Shift+A` | 交互式空间占用树图分析 | `Ctrl+,` | 偏好设置与缩略图诊断 |
-| `Ctrl+Shift+.` / `Ctrl+H` | 显示/隐藏隐藏文件 | `Ctrl+Shift+N` | 新建文件夹 |
+| `Ctrl+Shift+.` / `Ctrl+H` | 显示/隐藏隐藏文件 | `Ctrl+Shift+N` | 新建文件夹并立即原地重命名 |
 
 ---
 
@@ -153,14 +155,14 @@ cd WinFinder
 # 编译 Release x64（包含主程序、独立缩略图服务、图像/视频 Worker 与测试套件）
 msbuild WinFinder.sln /p:Configuration=Release /p:Platform=x64 /m
 
-# 运行全部单元测试（29 项核心引擎与几何测试）
+# 运行全部单元测试（36 项核心引擎与几何测试）
 .\WinFinder.Tests\bin\x64\Release\WinFinder.Tests.exe
 
 # 启动 WinFinder
 .\bin\x64\Release\WinFinder.exe
 
 # 打包单文件便携版（同时输出 Portable.exe、Portable.zip 与 SHA256SUMS.txt 至 dist/）
-powershell -ExecutionPolicy Bypass -File .\scripts\package-single-exe.ps1 -Version 0.2.0
+powershell -ExecutionPolicy Bypass -File .\scripts\package-single-exe.ps1 -Version 0.2.1
 ```
 
 > **提示**：
@@ -191,12 +193,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-single-exe.ps1 -Versi
   - **Quick Jump & Command Palette** (`Ctrl+P`) and **Preferences & Thumbnailer Service Diagnostics** (`Ctrl+,`).
 
 ### Portable Download & Build
-- **Prebuilt Portable Binaries**: Download `WinFinder-v0.2.0-x64-Portable.exe` (single-file portable, double-click to run; supports `--portable-local` or an adjacent `.portable` file for USB self-contained mode) or `WinFinder-v0.2.0-x64-Portable.zip` from [GitHub Releases](https://github.com/clzoc/WinFinder/releases/latest).
+- **Prebuilt Portable Binaries**: Download `WinFinder-v0.2.1-x64-Portable.exe` (single-file portable, double-click to run, supports CLI folder/file path launch and `--portable-local` / `.portable` USB mode) or `WinFinder-v0.2.1-x64-Portable.zip` from [GitHub Releases](https://github.com/clzoc/WinFinder/releases/latest).
 
 ```powershell
 git clone https://github.com/clzoc/WinFinder.git
 cd WinFinder
 msbuild WinFinder.sln /p:Configuration=Release /p:Platform=x64 /m
 .\WinFinder.Tests\bin\x64\Release\WinFinder.Tests.exe
-powershell -ExecutionPolicy Bypass -File .\scripts\package-single-exe.ps1 -Version 0.2.0
+powershell -ExecutionPolicy Bypass -File .\scripts\package-single-exe.ps1 -Version 0.2.1
 ```

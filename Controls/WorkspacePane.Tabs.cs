@@ -24,12 +24,15 @@ namespace WinFinder.Controls {
         }
 
         private readonly List<PaneTabState> tabs = new List<PaneTabState>();
+        private readonly Stack<string> closedTabHistory = new Stack<string>();
         private int activeTabIndex = -1;
         private bool isFlatViewMode;
         private FileTagColor activeTagCollection = FileTagColor.None;
         private string quickFilterText = string.Empty;
         private List<string> pendingRestoreTabs;
         private int pendingRestoreActiveIndex;
+
+        public bool CanReopenClosedTab => closedTabHistory.Count > 0;
 
         public bool IsFlatViewMode {
             get => isFlatViewMode;
@@ -140,6 +143,36 @@ namespace WinFinder.Controls {
             SwitchToTab(0);
         }
 
+        private void PushClosedTab(string path) {
+            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return;
+            closedTabHistory.Push(path);
+            if (closedTabHistory.Count > 20) {
+                var trimmed = closedTabHistory.Take(20).Reverse().ToList();
+                closedTabHistory.Clear();
+                foreach (string p in trimmed) closedTabHistory.Push(p);
+            }
+        }
+
+        public bool ReopenLastClosedTab() {
+            while (closedTabHistory.Count > 0) {
+                string path = closedTabHistory.Pop();
+                if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path)) {
+                    OpenNewTab(path, activate: true);
+                    RaiseToast(LocalizationStrings.ToastTabReopened(GetDisplayFolderTitle(path)), isError: false);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public void SwitchToTabIndex(int oneBasedIndex) {
+            if (tabs.Count == 0 || oneBasedIndex < 1) return;
+            int idx = oneBasedIndex == 9 ? tabs.Count - 1 : Math.Min(tabs.Count - 1, oneBasedIndex - 1);
+            if (idx != activeTabIndex) {
+                SwitchToTab(idx);
+            }
+        }
+
         public void CloseTab(int index, bool forceLocked = false) {
             if (tabs.Count <= 1 || index < 0 || index >= tabs.Count) {
                 return;
@@ -148,6 +181,10 @@ namespace WinFinder.Controls {
                 return;
             }
 
+            if (index == activeTabIndex) {
+                SyncCurrentStateToActiveTab();
+            }
+            PushClosedTab(tabs[index].Path);
             tabs.RemoveAt(index);
             int nextIndex = activeTabIndex;
             if (index < activeTabIndex) {
@@ -184,9 +221,11 @@ namespace WinFinder.Controls {
 
         public void CloseOtherTabs(int keepIndex) {
             if (keepIndex < 0 || keepIndex >= tabs.Count) return;
+            SyncCurrentStateToActiveTab();
             PaneTabState kept = tabs[keepIndex];
             for (int i = tabs.Count - 1; i >= 0; i--) {
                 if (i != keepIndex && !tabs[i].IsLocked) {
+                    PushClosedTab(tabs[i].Path);
                     tabs.RemoveAt(i);
                 }
             }
@@ -197,8 +236,10 @@ namespace WinFinder.Controls {
 
         public void CloseTabsToRight(int pivotIndex) {
             if (pivotIndex < 0 || pivotIndex >= tabs.Count - 1) return;
+            SyncCurrentStateToActiveTab();
             for (int i = tabs.Count - 1; i > pivotIndex; i--) {
                 if (!tabs[i].IsLocked) {
+                    PushClosedTab(tabs[i].Path);
                     tabs.RemoveAt(i);
                 }
             }
@@ -385,6 +426,40 @@ namespace WinFinder.Controls {
                 }
 
                 tabPill.Child = row;
+                tabPill.AllowDrop = true;
+                string tabTargetPath = tab.Path;
+                tabPill.DragOver += (_, ev) => {
+                    if (ev.Data.GetDataPresent(DataFormats.FileDrop) && !string.IsNullOrWhiteSpace(tabTargetPath) && Directory.Exists(tabTargetPath)) {
+                        string[] dropped = ev.Data.GetData(DataFormats.FileDrop) as string[];
+                        if (CanDropPathsOntoDirectory(dropped, tabTargetPath, ev.KeyStates, out bool isCopy)) {
+                            ev.Effects = isCopy ? DragDropEffects.Copy : DragDropEffects.Move;
+                            tabPill.Background = palette.DropTargetBackground;
+                            tabPill.BorderBrush = palette.AccentBrush;
+                            tabPill.BorderThickness = new Thickness(1.25);
+                            ev.Handled = true;
+                            return;
+                        }
+                    }
+                    ev.Effects = DragDropEffects.None;
+                    ev.Handled = true;
+                };
+                tabPill.DragLeave += (_, __) => {
+                    tabPill.Background = tabIndex == activeTabIndex ? palette.ControlBackground : Brushes.Transparent;
+                    tabPill.BorderBrush = tabIndex == activeTabIndex ? palette.ControlBorder : Brushes.Transparent;
+                    tabPill.BorderThickness = new Thickness(tabIndex == activeTabIndex ? 1 : 0);
+                };
+                tabPill.Drop += (_, ev) => {
+                    tabPill.Background = tabIndex == activeTabIndex ? palette.ControlBackground : Brushes.Transparent;
+                    tabPill.BorderBrush = tabIndex == activeTabIndex ? palette.ControlBorder : Brushes.Transparent;
+                    tabPill.BorderThickness = new Thickness(tabIndex == activeTabIndex ? 1 : 0);
+                    if (ev.Data.GetDataPresent(DataFormats.FileDrop) && !string.IsNullOrWhiteSpace(tabTargetPath) && Directory.Exists(tabTargetPath)) {
+                        string[] dropped = ev.Data.GetData(DataFormats.FileDrop) as string[];
+                        if (CanDropPathsOntoDirectory(dropped, tabTargetPath, ev.KeyStates, out bool isCopy)) {
+                            ev.Handled = true;
+                            DispatchFileTransfer(dropped, tabTargetPath, move: !isCopy);
+                        }
+                    }
+                };
                 tabPill.MouseEnter += (_, __) => {
                     if (tabIndex != activeTabIndex) {
                         tabPill.Background = palette.ControlHoverBackground;
@@ -415,6 +490,12 @@ namespace WinFinder.Controls {
                 lockItem.Click += (_, __) => ToggleTabLock(tabIndex);
                 tabCtx.Items.Add(lockItem);
 
+                if (CanReopenClosedTab) {
+                    var reopenItem = new MenuItem { Header = LocalizationStrings.TabMenuReopenClosed, InputGestureText = "Ctrl+Shift+T" };
+                    reopenItem.Click += (_, __) => ReopenLastClosedTab();
+                    tabCtx.Items.Add(reopenItem);
+                }
+
                 if (tabs.Count > 1) {
                     tabCtx.Items.Add(new Separator());
                     var closeOthers = new MenuItem { Header = LocalizationStrings.TabMenuCloseOthers };
@@ -441,6 +522,17 @@ namespace WinFinder.Controls {
         private void AddTabButton_Click(object sender, RoutedEventArgs e) {
             PaneActivated?.Invoke(this, EventArgs.Empty);
             OpenNewTab();
+        }
+
+        private void TabBarBackground_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) {
+            if (e.ClickCount != 2) return;
+            DependencyObject src = e.OriginalSource as DependencyObject;
+            // Only open a new tab if double-clicking empty space outside existing tab pills.
+            if (FindAncestor<SquircleBorder>(src) == null) {
+                PaneActivated?.Invoke(this, EventArgs.Empty);
+                OpenNewTab();
+                e.Handled = true;
+            }
         }
 
         // Flat View (Directory Opus Pro-inspired recursive flatten)
@@ -613,8 +705,26 @@ namespace WinFinder.Controls {
                 e.Handled = true;
                 CloseQuickFilter(clearFilter: true);
                 FocusFileList();
-            } else if (e.Key == Key.Enter) {
+            } else if (e.Key == Key.Enter || e.Key == Key.Down) {
                 e.Handled = true;
+                SelectFirstVisibleItemAndFocus();
+            }
+        }
+
+        private void SelectFirstVisibleItemAndFocus() {
+            ListView activeLv = GetActiveListView();
+            if (activeLv != null && activeLv.Items.Count > 0 && activeLv.Items[0] is MyStruct first) {
+                BeginSelectionBatch();
+                try {
+                    foreach (MyStruct item in ListInfo) {
+                        item.IsSelected = item == first;
+                    }
+                } finally {
+                    EndSelectionBatch(notifyIfChanged: true);
+                }
+                activeLv.ScrollIntoView(first);
+                FocusListItemContainer(activeLv, first);
+            } else {
                 FocusFileList();
             }
         }

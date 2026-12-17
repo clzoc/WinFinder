@@ -21,16 +21,23 @@ namespace WinFinder.Controls {
         public event EventHandler<MyStruct> FileActivated;
         public event EventHandler<IReadOnlyList<MyStruct>> SelectionChanged;
         public event EventHandler<MyStruct> ItemRightClicked;
+        public event EventHandler<string> DirectoryRightClicked;
+        public event EventHandler<string> OpenInNewTabRequested;
+        public event EventHandler<TransferRequestEventArgs> FilesDroppedRequested;
 
         private sealed class ColumnSlice {
             public string DirectoryPath { get; set; }
             public Border Container { get; set; }
+            public Border HeaderBar { get; set; }
+            public TextBlock HeaderTitle { get; set; }
+            public TextBlock HeaderCount { get; set; }
+            public TextBlock EmptyLabel { get; set; }
             public ListBox ListBox { get; set; }
             public ObservableCollection<MyStruct> Items { get; } = new ObservableCollection<MyStruct>();
             public CancellationTokenSource LoadCts { get; set; }
         }
 
-        private const double ColumnWidth = 252;
+        private const double ColumnWidth = 258;
         private const int MaxDisplayedColumns = 6;
 
         private readonly List<ColumnSlice> columns = new List<ColumnSlice>();
@@ -39,9 +46,26 @@ namespace WinFinder.Controls {
         private bool suppressSelectionSync;
         private int activeColumnIndex = -1;
         private string currentSyncedPath = string.Empty;
+        private string columnTypeAhead = string.Empty;
+        private DateTime columnTypeAheadLastUtc;
 
         public MillerColumnsView() {
             InitializeComponent();
+            PreviewTextInput += MillerColumnsView_PreviewTextInput;
+        }
+
+        public MyStruct GetSelectedItem() {
+            if (activeColumnIndex >= 0 && activeColumnIndex < columns.Count) {
+                if (columns[activeColumnIndex].ListBox.SelectedItem is MyStruct activeSel) {
+                    return activeSel;
+                }
+            }
+            for (int i = columns.Count - 1; i >= 0; i--) {
+                if (columns[i].ListBox.SelectedItem is MyStruct sel) {
+                    return sel;
+                }
+            }
+            return null;
         }
 
         public bool ShowHiddenFiles {
@@ -64,19 +88,26 @@ namespace WinFinder.Controls {
             Style itemStyle = BuildColumnItemStyle();
             foreach (ColumnSlice col in columns) {
                 col.Container.BorderBrush = palette.DividerBrush;
+                if (col.HeaderBar != null) {
+                    col.HeaderBar.Background = palette.PaneHeaderBackground;
+                    col.HeaderBar.BorderBrush = palette.DividerBrush;
+                }
+                if (col.HeaderTitle != null) col.HeaderTitle.Foreground = palette.SecondaryText;
+                if (col.HeaderCount != null) col.HeaderCount.Foreground = palette.MutedText;
+                if (col.EmptyLabel != null) col.EmptyLabel.Foreground = palette.MutedText;
                 col.ListBox.Background = Brushes.Transparent;
                 col.ListBox.Foreground = palette.PrimaryText;
                 col.ListBox.ItemContainerStyle = itemStyle;
             }
         }
 
-        public void LoadPath(string path, bool forceRebuild = false) {
+        public void LoadPath(string path, bool forceRebuild = false, string preselectFilePath = null) {
             if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) {
                 return;
             }
 
             string normalized = NormalizePath(path);
-            if (!forceRebuild && string.Equals(currentSyncedPath, normalized, StringComparison.OrdinalIgnoreCase) && columns.Count > 0) {
+            if (!forceRebuild && string.IsNullOrWhiteSpace(preselectFilePath) && string.Equals(currentSyncedPath, normalized, StringComparison.OrdinalIgnoreCase) && columns.Count > 0) {
                 return;
             }
 
@@ -92,7 +123,7 @@ namespace WinFinder.Controls {
 
             for (int i = 0; i < chain.Count; i++) {
                 string dirPath = chain[i];
-                string preselectChild = (i + 1 < chain.Count) ? chain[i + 1] : null;
+                string preselectChild = (i + 1 < chain.Count) ? chain[i + 1] : preselectFilePath;
                 AppendColumn(dirPath, preselectChild);
             }
 
@@ -168,25 +199,141 @@ namespace WinFinder.Controls {
 
             listBox.SelectionChanged += (s, e) => OnColumnSelectionChanged(slice, listBox);
             listBox.PreviewMouseRightButtonUp += (s, e) => OnColumnRightClick(slice, listBox, e);
+            listBox.PreviewMouseDown += (s, e) => {
+                if (e.ChangedButton == MouseButton.Middle) {
+                    DependencyObject src = e.OriginalSource as DependencyObject;
+                    while (src != null && !(src is ListBoxItem)) src = VisualTreeHelper.GetParent(src);
+                    if (src is ListBoxItem lbi && lbi.DataContext is MyStruct midItem && midItem.IsDirectory) {
+                        e.Handled = true;
+                        OpenInNewTabRequested?.Invoke(this, midItem.FullPath);
+                    }
+                }
+            };
             listBox.GotFocus += (_, __) => {
                 int idx = columns.IndexOf(slice);
                 if (idx >= 0) activeColumnIndex = idx;
             };
+
+            string folderTitle = Path.GetFileName(directoryPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (string.IsNullOrWhiteSpace(folderTitle)) folderTitle = directoryPath;
+
+            var headerGrid = new Grid { Margin = new Thickness(10, 0, 10, 0) };
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var headerTitle = new TextBlock {
+                Text = folderTitle,
+                FontFamily = new FontFamily("Microsoft YaHei UI"),
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = palette.SecondaryText,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = directoryPath
+            };
+            Grid.SetColumn(headerTitle, 0);
+
+            var headerCount = new TextBlock {
+                Text = string.Empty,
+                FontFamily = new FontFamily("Consolas, Segoe UI"),
+                FontSize = 11.5,
+                Foreground = palette.MutedText,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            Grid.SetColumn(headerCount, 1);
+            headerGrid.Children.Add(headerTitle);
+            headerGrid.Children.Add(headerCount);
+
+            var headerBar = new Border {
+                Height = 28,
+                Background = palette.PaneHeaderBackground,
+                BorderBrush = palette.DividerBrush,
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Child = headerGrid
+            };
+
+            var emptyLabel = new TextBlock {
+                Text = LocalizationStrings.MillerEmptyFolder,
+                FontFamily = new FontFamily("Microsoft YaHei UI"),
+                FontSize = 12.5,
+                Foreground = palette.MutedText,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+
+            var listHost = new Grid();
+            listHost.Children.Add(listBox);
+            listHost.Children.Add(emptyLabel);
+
+            var colLayout = new Grid();
+            colLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            colLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            Grid.SetRow(headerBar, 0);
+            Grid.SetRow(listHost, 1);
+            colLayout.Children.Add(headerBar);
+            colLayout.Children.Add(listHost);
 
             var border = new Border {
                 Width = ColumnWidth,
                 BorderBrush = palette.DividerBrush,
                 BorderThickness = new Thickness(0, 0, 1, 0),
                 Background = Brushes.Transparent,
-                Child = listBox
+                AllowDrop = true,
+                Child = colLayout
+            };
+
+            border.DragOver += (_, ev) => {
+                if (ev.Data.GetDataPresent(DataFormats.FileDrop)) {
+                    string targetDir = ResolveColumnDropTarget(slice, ev.OriginalSource as DependencyObject);
+                    string[] dropped = ev.Data.GetData(DataFormats.FileDrop) as string[];
+                    if (!string.IsNullOrWhiteSpace(targetDir) && Directory.Exists(targetDir)
+                        && WorkspacePane.CanDropPathsOntoDirectory(dropped, targetDir, ev.KeyStates, out bool isCopy)) {
+                        ev.Effects = isCopy ? DragDropEffects.Copy : DragDropEffects.Move;
+                        border.Background = palette.DropTargetBackground;
+                        ev.Handled = true;
+                        return;
+                    }
+                }
+                ev.Effects = DragDropEffects.None;
+                ev.Handled = true;
+            };
+            border.DragLeave += (_, __) => border.Background = Brushes.Transparent;
+            border.Drop += (_, ev) => {
+                border.Background = Brushes.Transparent;
+                if (!ev.Data.GetDataPresent(DataFormats.FileDrop)) return;
+                string targetDir = ResolveColumnDropTarget(slice, ev.OriginalSource as DependencyObject);
+                string[] dropped = ev.Data.GetData(DataFormats.FileDrop) as string[];
+                if (!string.IsNullOrWhiteSpace(targetDir) && Directory.Exists(targetDir)
+                    && WorkspacePane.CanDropPathsOntoDirectory(dropped, targetDir, ev.KeyStates, out bool isCopy)) {
+                    ev.Handled = true;
+                    FilesDroppedRequested?.Invoke(this, new TransferRequestEventArgs(dropped, targetDir, move: !isCopy));
+                }
             };
 
             slice.Container = border;
+            slice.HeaderBar = headerBar;
+            slice.HeaderTitle = headerTitle;
+            slice.HeaderCount = headerCount;
+            slice.EmptyLabel = emptyLabel;
             slice.ListBox = listBox;
             columns.Add(slice);
             ColumnsPanel.Children.Add(border);
 
             _ = LoadColumnEntriesAsync(slice, preselectChildPath, colIndex);
+        }
+
+        private static string ResolveColumnDropTarget(ColumnSlice slice, DependencyObject source) {
+            DependencyObject cur = source;
+            while (cur != null && !(cur is ListBoxItem)) {
+                cur = VisualTreeHelper.GetParent(cur);
+            }
+            if (cur is ListBoxItem lbi && lbi.DataContext is MyStruct item && item.IsDirectory && Directory.Exists(item.FullPath)) {
+                return item.FullPath;
+            }
+            return slice?.DirectoryPath;
         }
 
         private async Task LoadColumnEntriesAsync(ColumnSlice slice, string preselectChildPath, int colIndex) {
@@ -235,6 +382,13 @@ namespace WinFinder.Controls {
                         && PathsEqual(entry.FullPath, preselectChildPath)) {
                         itemToSelect = item;
                     }
+                }
+
+                if (slice.HeaderCount != null) {
+                    slice.HeaderCount.Text = slice.Items.Count > 0 ? slice.Items.Count.ToString() : string.Empty;
+                }
+                if (slice.EmptyLabel != null) {
+                    slice.EmptyLabel.Visibility = slice.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 }
 
                 if (itemToSelect != null) {
@@ -292,6 +446,9 @@ namespace WinFinder.Controls {
                 }
                 ItemRightClicked?.Invoke(this, item);
                 e.Handled = true;
+            } else if (!string.IsNullOrWhiteSpace(slice.DirectoryPath)) {
+                DirectoryRightClicked?.Invoke(this, slice.DirectoryPath);
+                e.Handled = true;
             }
         }
 
@@ -321,7 +478,7 @@ namespace WinFinder.Controls {
                     next.ListBox.Focus();
                     ScrollToEndDeferred();
                 }
-            } else if (e.Key == Key.Left) {
+            } else if (e.Key == Key.Left || e.Key == Key.Back) {
                 if (activeColumnIndex > 0) {
                     e.Handled = true;
                     activeColumnIndex--;
@@ -329,10 +486,44 @@ namespace WinFinder.Controls {
                 }
             } else if (e.Key == Key.Enter) {
                 ColumnSlice cur = columns[activeColumnIndex];
-                if (cur.ListBox.SelectedItem is MyStruct item && !item.IsDirectory) {
+                if (cur.ListBox.SelectedItem is MyStruct item) {
                     e.Handled = true;
-                    FileActivated?.Invoke(this, item);
+                    if (item.IsDirectory) {
+                        if (activeColumnIndex + 1 < columns.Count) {
+                            activeColumnIndex++;
+                            ColumnSlice next = columns[activeColumnIndex];
+                            if (next.Items.Count > 0 && next.ListBox.SelectedIndex < 0) {
+                                next.ListBox.SelectedIndex = 0;
+                            }
+                            next.ListBox.Focus();
+                            ScrollToEndDeferred();
+                        }
+                    } else {
+                        FileActivated?.Invoke(this, item);
+                    }
                 }
+            }
+        }
+
+        private void MillerColumnsView_PreviewTextInput(object sender, TextCompositionEventArgs e) {
+            if (columns.Count == 0 || Keyboard.FocusedElement is TextBox) return;
+            string ch = e.Text;
+            if (string.IsNullOrEmpty(ch) || ch.Length != 1 || char.IsControl(ch[0]) || ch[0] == '/' || ch[0] == ' ') {
+                return;
+            }
+
+            if ((DateTime.UtcNow - columnTypeAheadLastUtc).TotalMilliseconds > 1000) {
+                columnTypeAhead = string.Empty;
+            }
+            columnTypeAhead += ch;
+            columnTypeAheadLastUtc = DateTime.UtcNow;
+
+            int idx = (activeColumnIndex >= 0 && activeColumnIndex < columns.Count) ? activeColumnIndex : columns.Count - 1;
+            ColumnSlice slice = columns[idx];
+            MyStruct match = FileGroupingHelper.FindTypeAheadMatch(slice.Items, columnTypeAhead);
+            if (match != null) {
+                slice.ListBox.SelectedItem = match;
+                slice.ListBox.ScrollIntoView(match);
             }
         }
 

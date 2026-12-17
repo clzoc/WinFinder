@@ -46,6 +46,8 @@ namespace WinFinder {
         private readonly List<string> dropBasketPaths = new List<string>();
         private readonly List<WorkspaceSession> savedWorkspaces = new List<WorkspaceSession>();
         private FolderVisualStyle folderStyle = FolderVisualStyle.MacBlue;
+        private bool isSidebarVisible = true;
+        private double savedSidebarWidth = 212;
         private bool isBasketCollapsed;
         private bool autoCalculateFolderSizeInPreview = true;
         private CancellationTokenSource activeTransferCts;
@@ -159,6 +161,8 @@ namespace WinFinder {
             }
 
             SidebarColumn.Width = new GridLength(settings.SidebarWidth);
+            savedSidebarWidth = settings.SidebarWidth;
+            isSidebarVisible = settings.IsSidebarVisible;
             isDualPaneEnabled = settings.IsDualPaneEnabled;
             paneStacked = settings.IsPaneStacked;
             showHiddenFiles = settings.ShowHiddenFiles;
@@ -171,6 +175,9 @@ namespace WinFinder {
             Pane2.GridTileWidth = settings.GridTileWidth;
             Pane1.SetInitialViewMode(settings.ViewMode);
             Pane2.SetInitialViewMode(settings.ViewMode);
+            ListSortDirection savedSortDir = settings.SortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending;
+            Pane1.SetInitialSortAndGroup(settings.SortProperty, savedSortDir, settings.GroupMode);
+            Pane2.SetInitialSortAndGroup(settings.SortProperty, savedSortDir, settings.GroupMode);
 
             if (!string.IsNullOrWhiteSpace(settings.Pane1Path) && Directory.Exists(settings.Pane1Path)) {
                 Pane1.InitialPath = settings.Pane1Path;
@@ -210,6 +217,55 @@ namespace WinFinder {
                 savedWorkspaces.Clear();
                 savedWorkspaces.AddRange(settings.SavedWorkspaces.Where(w => w != null && !string.IsNullOrWhiteSpace(w.Name)));
             }
+
+            ApplyCommandLineStartupPaths();
+        }
+
+        private void ApplyCommandLineStartupPaths() {
+            string[] cliArgs;
+            try {
+                cliArgs = Environment.GetCommandLineArgs().Skip(1).ToArray();
+            } catch {
+                return;
+            }
+
+            if (cliArgs.Length == 0) return;
+
+            var cliFolders = new List<string>();
+            string firstFileToSelect = null;
+
+            foreach (string rawArg in cliArgs) {
+                if (string.IsNullOrWhiteSpace(rawArg) || rawArg.StartsWith("-", StringComparison.Ordinal)) {
+                    continue;
+                }
+
+                string resolved = FileOperationsService.ResolveSmartDirectoryInput(rawArg);
+                if (string.IsNullOrWhiteSpace(resolved)) continue;
+
+                if (Directory.Exists(resolved)) {
+                    if (!cliFolders.Any(p => string.Equals(p.TrimEnd('\\'), resolved.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))) {
+                        cliFolders.Add(resolved);
+                    }
+                } else if (File.Exists(resolved)) {
+                    string parent = Path.GetDirectoryName(resolved);
+                    if (!string.IsNullOrWhiteSpace(parent) && Directory.Exists(parent)) {
+                        if (!cliFolders.Any(p => string.Equals(p.TrimEnd('\\'), parent.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))) {
+                            cliFolders.Add(parent);
+                        }
+                        if (firstFileToSelect == null) {
+                            firstFileToSelect = resolved;
+                        }
+                    }
+                }
+            }
+
+            if (cliFolders.Count > 0) {
+                Pane1.InitialPath = cliFolders[0];
+                Pane1.SetInitialTabs(cliFolders, 0);
+                if (!string.IsNullOrWhiteSpace(firstFileToSelect)) {
+                    Pane1.InitialSelectPath = firstFileToSelect;
+                }
+            }
         }
 
         private void WirePaneEvents(WorkspacePane pane) {
@@ -224,7 +280,7 @@ namespace WinFinder {
             pane.OpenInOtherPaneRequested += (_, folderPath) => OpenFolderInOtherPane(pane, folderPath);
             pane.PinFolderRequested += (_, folderPath) => PinFolderToSidebar(folderPath);
             pane.TransferToOtherPaneRequested += (_, args) => TransferItemsToOtherPane(pane, args);
-            pane.FileTransferRequested += (_, args) => _ = RunTrackedTransferAsync(args.SourcePaths, args.DestinationDirectory, args.Move, args.IsDuplicate, pane, null);
+            pane.FileTransferRequested += (_, args) => _ = RunTrackedTransferAsync(args.SourcePaths, args.DestinationDirectory, args.Move, args.IsDuplicate, pane, null, args.FromCutClipboard);
             pane.AddToBasketRequested += (_, paths) => AddItemsToBasket(paths);
             pane.CompareFoldersRequested += (_, __) => OpenFolderCompareDialog();
             pane.FindDuplicatesRequested += (_, folder) => OpenDuplicateFinderDialog(folder);
@@ -340,6 +396,66 @@ namespace WinFinder {
                 FileOperationsService.FormatByteSize(knownBytes));
             DropBasketBody.Visibility = isBasketCollapsed ? Visibility.Collapsed : Visibility.Visible;
             DropBasketCard.Visibility = Visibility.Visible;
+        }
+
+        private void DropBasketCard_DragOver(object sender, DragEventArgs e) {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop)) {
+                e.Effects = DragDropEffects.Copy;
+                if (DropBasketCard != null) {
+                    DropBasketCard.BorderBrush = palette.AccentBrush;
+                    DropBasketCard.BorderThickness = new Thickness(1.6);
+                }
+            } else {
+                e.Effects = DragDropEffects.None;
+            }
+            e.Handled = true;
+        }
+
+        private void DropBasketCard_DragLeave(object sender, DragEventArgs e) {
+            if (DropBasketCard != null) {
+                DropBasketCard.BorderBrush = palette.MenuBorder;
+                DropBasketCard.BorderThickness = new Thickness(1);
+            }
+        }
+
+        private void DropBasketCard_Drop(object sender, DragEventArgs e) {
+            if (DropBasketCard != null) {
+                DropBasketCard.BorderBrush = palette.MenuBorder;
+                DropBasketCard.BorderThickness = new Thickness(1);
+            }
+            if (e.Data.GetDataPresent(DataFormats.FileDrop)) {
+                string[] dropped = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (dropped != null && dropped.Length > 0) {
+                    e.Handled = true;
+                    AddItemsToBasket(dropped);
+                }
+            }
+        }
+
+        private void SidebarArea_DragOver(object sender, DragEventArgs e) {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop)) {
+                string[] dropped = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (dropped != null && dropped.Any(Directory.Exists)) {
+                    e.Effects = DragDropEffects.Link;
+                    e.Handled = true;
+                    return;
+                }
+            }
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void SidebarArea_DragLeave(object sender, DragEventArgs e) {
+        }
+
+        private void SidebarArea_Drop(object sender, DragEventArgs e) {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            string[] dropped = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (dropped == null) return;
+            foreach (string path in dropped.Where(Directory.Exists)) {
+                PinFolderToSidebar(path);
+            }
+            e.Handled = true;
         }
 
         private void ToggleBasketCollapseBtn_Click(object sender, RoutedEventArgs e) {
@@ -689,20 +805,25 @@ namespace WinFinder {
             bool move,
             bool isDuplicate,
             WorkspacePane sourcePane,
-            WorkspacePane targetPane) {
+            WorkspacePane targetPane,
+            bool clearCutClipboardOnSuccess = false) {
             if (sourcePaths == null || sourcePaths.Count == 0) return;
             if (!isDuplicate && (string.IsNullOrWhiteSpace(destinationDirectory) || !Directory.Exists(destinationDirectory))) {
                 ShowToast("Destination directory is not available.", isError: true);
                 return;
             }
 
+            Func<FileConflictInfo, FileConflictResolution> conflictResolver = isDuplicate
+                ? (Func<FileConflictInfo, FileConflictResolution>)null
+                : conflict => Dispatcher.Invoke(() => ThemedDialog.ShowFileConflictDialog(this, palette, conflict));
+
             if (isTransferRunning) {
                 // Allow concurrent lightweight call without stomping the visible progress bar.
                 FileOperationOutcome fallback = await Task.Run(() =>
                     isDuplicate
                         ? FileOperationsService.DuplicateItems(sourcePaths)
-                        : FileOperationsService.CopyOrMoveItems(sourcePaths, destinationDirectory, move));
-                HandleTransferCompletion(fallback, move, isDuplicate, sourcePane, targetPane);
+                        : FileOperationsService.CopyOrMoveItems(sourcePaths, destinationDirectory, move, conflictResolver));
+                HandleTransferCompletion(fallback, move, isDuplicate, destinationDirectory, sourcePane, targetPane, clearCutClipboardOnSuccess);
                 return;
             }
 
@@ -746,10 +867,10 @@ namespace WinFinder {
                 FileOperationOutcome outcome = await Task.Run(() =>
                     isDuplicate
                         ? FileOperationsService.DuplicateItems(sourcePaths, progress, token)
-                        : FileOperationsService.CopyOrMoveItemsWithProgress(sourcePaths, destinationDirectory, move, progress, token),
+                        : FileOperationsService.CopyOrMoveItemsWithProgress(sourcePaths, destinationDirectory, move, progress, token, conflictResolver),
                     token);
 
-                HandleTransferCompletion(outcome, move, isDuplicate, sourcePane, targetPane);
+                HandleTransferCompletion(outcome, move, isDuplicate, destinationDirectory, sourcePane, targetPane, clearCutClipboardOnSuccess);
             } catch (OperationCanceledException) {
                 ShowToast(LocalizationStrings.ToastTransferCancelled, isError: false);
                 sourcePane?.RefreshDirectory();
@@ -770,25 +891,46 @@ namespace WinFinder {
             FileOperationOutcome outcome,
             bool move,
             bool isDuplicate,
+            string destinationDirectory,
             WorkspacePane sourcePane,
-            WorkspacePane targetPane) {
+            WorkspacePane targetPane,
+            bool clearCutClipboardOnSuccess) {
             if (outcome == null) return;
             if (outcome.Success) {
-                if (move && outcome.MovedPairs.Count > 0) {
-                    FileOperationUndoManager.Default.RecordRenameOrMove(
-                        outcome.MovedPairs,
-                        $"{LocalizationStrings.TransferMoving} ({outcome.MovedPairs.Count})");
-                } else if (outcome.AffectedPaths.Count > 0) {
-                    FileOperationUndoManager.Default.RecordCreatedItems(
-                        outcome.AffectedPaths,
-                        isDuplicate ? LocalizationStrings.MenuDuplicate : LocalizationStrings.TransferCopying);
+                if (clearCutClipboardOnSuccess && move && outcome.MovedPairs.Count > 0) {
+                    try { Clipboard.Clear(); } catch { }
                 }
 
-                ShowToast(
-                    isDuplicate
-                        ? LocalizationStrings.ToastDuplicated(outcome.AffectedPaths.Count)
-                        : LocalizationStrings.ToastPasted(outcome.AffectedPaths.Count, move),
-                    isError: false);
+                if (outcome.AffectedPaths.Count == 0 && !string.IsNullOrWhiteSpace(outcome.Message)) {
+                    ShowToast(outcome.Message, isError: false);
+                } else {
+                    if (move && outcome.MovedPairs.Count > 0) {
+                        FileOperationUndoManager.Default.RecordRenameOrMove(
+                            outcome.MovedPairs,
+                            $"{LocalizationStrings.TransferMoving} ({outcome.MovedPairs.Count})");
+                    } else if (outcome.AffectedPaths.Count > 0) {
+                        FileOperationUndoManager.Default.RecordCreatedItems(
+                            outcome.AffectedPaths,
+                            isDuplicate ? LocalizationStrings.MenuDuplicate : LocalizationStrings.TransferCopying);
+                    }
+
+                    ShowToast(
+                        isDuplicate
+                            ? LocalizationStrings.ToastDuplicated(outcome.AffectedPaths.Count)
+                            : LocalizationStrings.ToastPasted(outcome.AffectedPaths.Count, move),
+                        isError: false);
+
+                    // Auto-select & reveal newly created/moved items in the destination pane.
+                    if (outcome.AffectedPaths.Count > 0 && !string.IsNullOrWhiteSpace(destinationDirectory)) {
+                        string normDest = destinationDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        if (Pane1 != null && string.Equals((Pane1.CurrentPath ?? string.Empty).TrimEnd('\\'), normDest, StringComparison.OrdinalIgnoreCase)) {
+                            Pane1.SelectAndRevealPaths(outcome.AffectedPaths);
+                        }
+                        if (isDualPaneEnabled && Pane2 != null && string.Equals((Pane2.CurrentPath ?? string.Empty).TrimEnd('\\'), normDest, StringComparison.OrdinalIgnoreCase)) {
+                            Pane2.SelectAndRevealPaths(outcome.AffectedPaths);
+                        }
+                    }
+                }
 
                 sourcePane?.RefreshDirectory();
                 if (targetPane != null && targetPane != sourcePane) {
@@ -797,6 +939,7 @@ namespace WinFinder {
                     WorkspacePane other = sourcePane == Pane1 ? Pane2 : Pane1;
                     other?.RefreshDirectory();
                 }
+                BuildSideBar();
             } else {
                 ShowToast(outcome.Message, isError: true);
             }
@@ -853,12 +996,43 @@ namespace WinFinder {
         private void ContentView(object sender, RoutedEventArgs e) {
             UpdateWindowClips();
             BuildSideBar();
+            ApplySidebarVisibility();
             EnsurePreviewPanelCreated();
             ApplyPreviewVisibility();
             if (settings.IsZoomed && isZoom == 0) {
                 ToggleWindowZoom();
             }
             UpdateToolbarStates();
+        }
+
+        private void ToggleSidebarVisibility() {
+            if (isSidebarVisible && SidebarColumn != null && SidebarColumn.Width.IsAbsolute && SidebarColumn.Width.Value >= 168) {
+                savedSidebarWidth = SidebarColumn.Width.Value;
+            }
+            isSidebarVisible = !isSidebarVisible;
+            ApplySidebarVisibility();
+            ShowToast(LocalizationStrings.ToastSidebarToggled(isSidebarVisible), isError: false);
+        }
+
+        private void ApplySidebarVisibility() {
+            if (SidebarColumn == null || LeftSideOutside == null || MainBodyGrid == null) return;
+            if (isSidebarVisible) {
+                LeftSideOutside.Visibility = Visibility.Visible;
+                SidebarColumn.MinWidth = 168;
+                SidebarColumn.MaxWidth = 320;
+                SidebarColumn.Width = new GridLength(Math.Max(168, Math.Min(320, savedSidebarWidth)));
+                if (MainBodyGrid.ColumnDefinitions.Count > 1) {
+                    MainBodyGrid.ColumnDefinitions[1].Width = new GridLength(4);
+                }
+            } else {
+                LeftSideOutside.Visibility = Visibility.Collapsed;
+                SidebarColumn.MinWidth = 0;
+                SidebarColumn.MaxWidth = 0;
+                SidebarColumn.Width = new GridLength(0);
+                if (MainBodyGrid.ColumnDefinitions.Count > 1) {
+                    MainBodyGrid.ColumnDefinitions[1].Width = new GridLength(0);
+                }
+            }
         }
 
         private void EnsurePreviewPanelCreated() {
@@ -894,6 +1068,7 @@ namespace WinFinder {
                 }
             };
             previewPanel.HashCopied += (_, algo) => ShowToast(LocalizationStrings.ToastHashCopied(algo), isError: false);
+            previewPanel.InfoToastRequested += (_, msg) => ShowToast(msg, isError: false);
             InspectorHost.Child = previewPanel;
             if (activePane != null) {
                 previewPanel.InspectItems(activePane.GetSelectedItems());
@@ -1247,6 +1422,46 @@ namespace WinFinder {
             container.MouseEnter += SidebarItem_MouseEnter;
             container.MouseLeave += SidebarItem_MouseLeave;
             container.PreviewMouseLeftButtonDown += SidebarItem_Click;
+            string dropTargetPath = entry.Path;
+            container.PreviewMouseDown += (_, ev) => {
+                if (ev.ChangedButton == MouseButton.Middle && Directory.Exists(dropTargetPath)) {
+                    ev.Handled = true;
+                    activePane?.OpenNewTab(dropTargetPath, activate: true);
+                }
+            };
+            container.AllowDrop = true;
+            container.DragOver += (_, ev) => {
+                if (ev.Data.GetDataPresent(DataFormats.FileDrop) && Directory.Exists(dropTargetPath)) {
+                    string[] dropped = ev.Data.GetData(DataFormats.FileDrop) as string[];
+                    if (WorkspacePane.CanDropPathsOntoDirectory(dropped, dropTargetPath, ev.KeyStates, out bool isCopy)) {
+                        ev.Effects = isCopy ? DragDropEffects.Copy : DragDropEffects.Move;
+                        container.Background = palette.DropTargetBackground;
+                        container.BorderBrush = palette.AccentBrush;
+                        container.BorderThickness = new Thickness(1.25);
+                        ev.Handled = true;
+                        return;
+                    }
+                }
+                ev.Effects = DragDropEffects.None;
+                ev.Handled = true;
+            };
+            container.DragLeave += (_, __) => {
+                container.BorderBrush = Brushes.Transparent;
+                container.BorderThickness = new Thickness(0);
+                container.Background = IsSidebarSelected(dropTargetPath) ? palette.SidebarSelected : Brushes.Transparent;
+            };
+            container.Drop += (_, ev) => {
+                container.BorderBrush = Brushes.Transparent;
+                container.BorderThickness = new Thickness(0);
+                container.Background = IsSidebarSelected(dropTargetPath) ? palette.SidebarSelected : Brushes.Transparent;
+                if (ev.Data.GetDataPresent(DataFormats.FileDrop) && Directory.Exists(dropTargetPath)) {
+                    string[] dropped = ev.Data.GetData(DataFormats.FileDrop) as string[];
+                    if (WorkspacePane.CanDropPathsOntoDirectory(dropped, dropTargetPath, ev.KeyStates, out bool isCopy)) {
+                        ev.Handled = true;
+                        _ = RunTrackedTransferAsync(dropped, dropTargetPath, move: !isCopy, isDuplicate: false, sourcePane: activePane, targetPane: activePane);
+                    }
+                }
+            };
             if (entry.IsPinned) {
                 string pinnedPath = entry.Path;
                 var ctx = new ContextMenu();
@@ -1985,6 +2200,8 @@ namespace WinFinder {
                 QuickJumpEntry chosen = dialog.SelectedEntry;
                 if (chosen.Action != null) {
                     chosen.Action();
+                } else if (chosen.RevealFile && !string.IsNullOrWhiteSpace(chosen.TargetPath) && File.Exists(chosen.TargetPath)) {
+                    activePane?.NavigateToAndSelectFile(chosen.TargetPath);
                 } else if (!string.IsNullOrWhiteSpace(chosen.TargetPath) && Directory.Exists(chosen.TargetPath)) {
                     activePane?.ChangeDirectory(chosen.TargetPath);
                 }
@@ -1994,6 +2211,12 @@ namespace WinFinder {
         private List<QuickJumpEntry> BuildQuickJumpItems() {
             var list = new List<QuickJumpEntry>();
             var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // Open tabs first for instant switching
+            AddOpenTabsToQuickJump(Pane1, list);
+            if (isDualPaneEnabled && Pane2 != null) {
+                AddOpenTabsToQuickJump(Pane2, list);
+            }
 
             foreach (string recent in recentFolders) {
                 if (!Directory.Exists(recent)) continue;
@@ -2175,12 +2398,61 @@ namespace WinFinder {
             });
             list.Add(new QuickJumpEntry {
                 Category = cmdCat,
+                Title = LocalizationStrings.TabMenuReopenClosed,
+                Subtitle = "Ctrl+Shift+T",
+                IsCommand = true,
+                Action = () => activePane?.ReopenLastClosedTab()
+            });
+            list.Add(new QuickJumpEntry {
+                Category = cmdCat,
+                Title = LocalizationStrings.MenuToggleSidebar,
+                Subtitle = "F9",
+                IsCommand = true,
+                Action = ToggleSidebarVisibility
+            });
+            list.Add(new QuickJumpEntry {
+                Category = cmdCat,
+                Title = LocalizationStrings.MenuPasteClipboardText,
+                Subtitle = "Ctrl+Shift+V",
+                IsCommand = true,
+                Action = () => activePane?.PasteClipboardTextAsFile()
+            });
+            list.Add(new QuickJumpEntry {
+                Category = cmdCat,
                 Title = LocalizationStrings.PreferencesTitle,
                 Subtitle = "Ctrl+,",
+                IsCommand = true,
                 Action = OpenPreferencesDialog
             });
 
+            foreach (QuickJumpEntry item in list) {
+                if (item.Category == cmdCat) {
+                    item.IsCommand = true;
+                }
+            }
+
             return list;
+        }
+
+        private void AddOpenTabsToQuickJump(WorkspacePane pane, List<QuickJumpEntry> list) {
+            if (pane == null) return;
+            List<string> tabPaths = pane.GetTabPaths(out _);
+            for (int i = 0; i < tabPaths.Count; i++) {
+                int capturedIdx = i + 1;
+                string tabPath = tabPaths[i];
+                string name = Path.GetFileName(tabPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (string.IsNullOrWhiteSpace(name)) name = tabPath;
+                list.Add(new QuickJumpEntry {
+                    Category = LocalizationStrings.QuickJumpCategoryTab,
+                    Title = name,
+                    Subtitle = tabPath,
+                    TargetPath = tabPath,
+                    Action = () => {
+                        SetActivePane(pane);
+                        pane.SwitchToTabIndex(capturedIdx);
+                    }
+                });
+            }
         }
 
         private void PreferencesButton_Click(object sender, RoutedEventArgs e) {
@@ -2353,6 +2625,9 @@ namespace WinFinder {
                 e.Handled = true;
                 searchDebounceTimer.Stop();
                 ExecuteSearchFromBox();
+            } else if (e.Key == Key.Down) {
+                e.Handled = true;
+                activePane?.SelectFirstVisibleItem();
             } else if (e.Key == Key.Escape) {
                 e.Handled = true;
                 searchDebounceTimer.Stop();
@@ -2519,6 +2794,24 @@ namespace WinFinder {
                 return;
             }
 
+            if (key == Key.F9 || (mods == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.E)) {
+                e.Handled = true;
+                ToggleSidebarVisibility();
+                return;
+            }
+
+            if (mods == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.T) {
+                e.Handled = true;
+                activePane?.ReopenLastClosedTab();
+                return;
+            }
+
+            if (mods == ModifierKeys.Alt && key >= Key.D1 && key <= Key.D9) {
+                e.Handled = true;
+                activePane?.SwitchToTabIndex((key - Key.D1) + 1);
+                return;
+            }
+
             if (!isTypingInTextBox) {
                 if (mods == ModifierKeys.Control && key == Key.Z) {
                     e.Handled = true;
@@ -2613,7 +2906,13 @@ namespace WinFinder {
             settings.IsPreviewOpen = isPreviewOpen;
             settings.ViewMode = activePane?.ViewMode ?? PaneViewMode.List;
             settings.GridTileWidth = activePane?.GridTileWidth ?? 122;
-            settings.SidebarWidth = SidebarColumn.Width.IsAbsolute ? SidebarColumn.Width.Value : 212;
+            settings.SidebarWidth = (isSidebarVisible && SidebarColumn.Width.IsAbsolute && SidebarColumn.Width.Value >= 168)
+                ? SidebarColumn.Width.Value
+                : savedSidebarWidth;
+            settings.IsSidebarVisible = isSidebarVisible;
+            settings.SortProperty = activePane?.CurrentSortProperty ?? "X0";
+            settings.SortDescending = (activePane?.CurrentSortDirection ?? ListSortDirection.Ascending) == ListSortDirection.Descending;
+            settings.GroupMode = activePane?.CurrentGroupMode ?? FileGroupMode.None;
             settings.IsZoomed = isZoom == 1;
             settings.AutoCalculateFolderSizeInPreview = autoCalculateFolderSizeInPreview;
 

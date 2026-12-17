@@ -48,6 +48,10 @@ namespace WinFinder.Utilities {
         public List<string> RecentFolders { get; set; } = new List<string>();
         public bool AutoCalculateFolderSizeInPreview { get; set; } = true;
         public FolderVisualStyle FolderStyle { get; set; } = FolderVisualStyle.MacBlue;
+        public string SortProperty { get; set; } = "X0";
+        public bool SortDescending { get; set; } = false;
+        public FileGroupMode GroupMode { get; set; } = FileGroupMode.None;
+        public bool IsSidebarVisible { get; set; } = true;
         public List<WorkspaceSession> SavedWorkspaces { get; set; } = new List<WorkspaceSession>();
 
         public static string DefaultFilePath {
@@ -99,6 +103,9 @@ namespace WinFinder.Utilities {
             if (s.PinnedFolders == null) s.PinnedFolders = new List<string>();
             if (s.RecentFolders == null) s.RecentFolders = new List<string>();
             if (s.SavedWorkspaces == null) s.SavedWorkspaces = new List<WorkspaceSession>();
+            if (s.SortProperty != "X0" && s.SortProperty != "X1" && s.SortProperty != "X2" && s.SortProperty != "X4") {
+                s.SortProperty = "X0";
+            }
             return s;
         }
     }

@@ -17,6 +17,11 @@ namespace WinFinder.Controls {
         private bool isSelecting;
         private bool isDraggingItems;
         private Point itemDragStartPoint;
+        private MyStruct pendingSingleClickDeselectItem;
+        private MyStruct lastClickedSingleItem;
+        private DateTime lastSingleItemClickUtc;
+        private DispatcherTimer slowRenameTimer;
+        private MyStruct slowRenameCandidate;
         private SquircleBorder selectionArea;
         private HashSet<MyStruct> marqueeInitialSelection = new HashSet<MyStruct>();
 
@@ -27,25 +32,79 @@ namespace WinFinder.Controls {
         private const double ScrollSpeedFactor = 6.0;
         private const double MarqueeDragThreshold = 4.0;
 
+        private void CancelPendingSlowRename() {
+            slowRenameCandidate = null;
+            if (slowRenameTimer != null && slowRenameTimer.IsEnabled) {
+                slowRenameTimer.Stop();
+            }
+        }
+
         private void ContentGrid_PreviewMouseDown(object sender, MouseButtonEventArgs e) {
             if (e.ChangedButton != MouseButton.Left) return;
             if (MillerColumnsHost != null && MillerColumnsHost.Visibility == Visibility.Visible) return;
 
             DependencyObject source = e.OriginalSource as DependencyObject;
+            if (renamingItem != null) {
+                if (FindAncestor<TextBox>(source) != null) {
+                    return;
+                }
+                CommitInlineRename(selectNextDelta: 0);
+            }
+
             if (IsChromeOrHeaderHit(source)) {
+                CancelPendingSlowRename();
                 return;
             }
 
             ListViewItem hitItem = FindAncestor<ListViewItem>(source);
-            if (hitItem != null) {
-                // Record potential drag-out start for selected item(s); let WPF handle normal click/Ctrl+Click/Shift+Click.
+            if (hitItem != null && hitItem.DataContext is MyStruct clickedItem) {
                 itemDragStartPoint = e.GetPosition(ContentArea);
                 isDraggingItems = true;
                 isPendingMarquee = false;
+                pendingSingleClickDeselectItem = null;
+
+                if (e.ClickCount >= 2) {
+                    CancelPendingSlowRename();
+                    return;
+                }
+
+                ModifierKeys mods = Keyboard.Modifiers;
+                if ((mods & (ModifierKeys.Control | ModifierKeys.Shift)) == 0) {
+                    if (clickedItem.IsSelected && SelectedCount > 1) {
+                        // Preserve multi-selection while user may be starting a drag-out;
+                        // collapse to single item on MouseUp if no drag happens.
+                        CancelPendingSlowRename();
+                        pendingSingleClickDeselectItem = clickedItem;
+                        e.Handled = true;
+                        return;
+                    }
+
+                    if (clickedItem.IsSelected && SelectedCount == 1) {
+                        double elapsedMs = (DateTime.UtcNow - lastSingleItemClickUtc).TotalMilliseconds;
+                        if (lastClickedSingleItem == clickedItem
+                            && elapsedMs >= 450
+                            && FindAncestor<TextBlock>(source) != null) {
+                            ScheduleSlowRename(clickedItem);
+                        } else {
+                            lastClickedSingleItem = clickedItem;
+                            lastSingleItemClickUtc = DateTime.UtcNow;
+                        }
+                        return;
+                    }
+
+                    CancelPendingSlowRename();
+                    lastClickedSingleItem = clickedItem;
+                    lastSingleItemClickUtc = DateTime.UtcNow;
+                } else {
+                    CancelPendingSlowRename();
+                }
                 return;
             }
 
             // Clicking empty background space prepares marquee selection (and clears selection unless Ctrl is held).
+            CancelPendingSlowRename();
+            pendingSingleClickDeselectItem = null;
+            lastClickedSingleItem = null;
             isDraggingItems = false;
             selectionStart = e.GetPosition(ContentArea);
             _selectionEndPoint = selectionStart;
@@ -61,12 +120,33 @@ namespace WinFinder.Controls {
             }
         }
 
+        private void ScheduleSlowRename(MyStruct item) {
+            CancelPendingSlowRename();
+            if (item == null || ViewMode == PaneViewMode.Columns) return;
+
+            slowRenameCandidate = item;
+            if (slowRenameTimer == null) {
+                int delayMs = Math.Max(420, System.Windows.Forms.SystemInformation.DoubleClickTime + 40);
+                slowRenameTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(delayMs) };
+                slowRenameTimer.Tick += (_, __) => {
+                    slowRenameTimer.Stop();
+                    MyStruct target = slowRenameCandidate;
+                    slowRenameCandidate = null;
+                    if (target != null && target.IsSelected && SelectedCount == 1 && ListInfo.Contains(target) && renamingItem == null) {
+                        BeginInlineRename(target);
+                    }
+                };
+            }
+            slowRenameTimer.Start();
+        }
+
         private void ContentGrid_MouseMove(object sender, MouseEventArgs e) {
             if (e.LeftButton != MouseButtonState.Pressed) {
                 if (isSelecting || isPendingMarquee) {
                     EndMarqueeSelection();
                 }
                 isDraggingItems = false;
+                pendingSingleClickDeselectItem = null;
                 return;
             }
 
@@ -76,6 +156,8 @@ namespace WinFinder.Controls {
             if (isDraggingItems && !isSelecting && !isPendingMarquee) {
                 if (Math.Abs(pos.X - itemDragStartPoint.X) > SystemParameters.MinimumHorizontalDragDistance
                     || Math.Abs(pos.Y - itemDragStartPoint.Y) > SystemParameters.MinimumVerticalDragDistance) {
+                    CancelPendingSlowRename();
+                    pendingSingleClickDeselectItem = null;
                     isDraggingItems = false;
                     StartDragSelectedItems();
                 }
@@ -213,6 +295,20 @@ namespace WinFinder.Controls {
 
         private void ContentGrid_MouseUp(object sender, MouseButtonEventArgs e) {
             isDraggingItems = false;
+            if (pendingSingleClickDeselectItem != null) {
+                MyStruct target = pendingSingleClickDeselectItem;
+                pendingSingleClickDeselectItem = null;
+                BeginSelectionBatch();
+                try {
+                    foreach (MyStruct item in ListInfo) {
+                        item.IsSelected = item == target;
+                    }
+                } finally {
+                    EndSelectionBatch(notifyIfChanged: true);
+                }
+                lastClickedSingleItem = target;
+                lastSingleItemClickUtc = DateTime.UtcNow;
+            }
             if (isSelecting || isPendingMarquee) {
                 EndMarqueeSelection();
             }

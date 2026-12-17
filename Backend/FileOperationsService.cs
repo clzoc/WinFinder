@@ -10,9 +10,39 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using WinFinder.Utilities;
 
 namespace WinFinder.Backend {
+    public enum FileConflictAction {
+        KeepBoth,
+        Replace,
+        Skip,
+        Cancel
+    }
+
+    public sealed class FileConflictInfo {
+        public string ItemName { get; set; } = string.Empty;
+        public string SourcePath { get; set; } = string.Empty;
+        public string ExistingTargetPath { get; set; } = string.Empty;
+        public bool IsDirectory { get; set; }
+        public long SourceSize { get; set; }
+        public long ExistingSize { get; set; }
+        public DateTime? SourceModified { get; set; }
+        public DateTime? ExistingModified { get; set; }
+        public bool IsMove { get; set; }
+    }
+
+    public sealed class FileConflictResolution {
+        public FileConflictResolution(FileConflictAction action, bool applyToAll = false) {
+            Action = action;
+            ApplyToAll = applyToAll;
+        }
+
+        public FileConflictAction Action { get; }
+        public bool ApplyToAll { get; }
+    }
+
     public sealed class FileTransferProgress {
         public string CurrentItemName { get; set; } = string.Empty;
         public int CompletedFiles { get; set; }
@@ -103,6 +133,210 @@ namespace WinFinder.Backend {
                 return Clipboard.ContainsFileDropList();
             } catch {
                 return false;
+            }
+        }
+
+        public static bool HasClipboardImage() {
+            try {
+                return !Clipboard.ContainsFileDropList() && Clipboard.ContainsImage();
+            } catch {
+                return false;
+            }
+        }
+
+        public static bool HasClipboardText() {
+            try {
+                return !Clipboard.ContainsFileDropList() && Clipboard.ContainsText() && !string.IsNullOrWhiteSpace(Clipboard.GetText());
+            } catch {
+                return false;
+            }
+        }
+
+        public static FileOperationOutcome SaveClipboardImageAsPng(string directory) {
+            if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) {
+                return FileOperationOutcome.Fail("Target directory does not exist.");
+            }
+
+            try {
+                if (!Clipboard.ContainsImage()) {
+                    return FileOperationOutcome.Fail("Clipboard does not contain an image.");
+                }
+
+                BitmapSource image = Clipboard.GetImage();
+                if (image == null) {
+                    return FileOperationOutcome.Fail("Could not read clipboard image.");
+                }
+
+                string fileName = $"Screenshot_{DateTime.Now:yyyyMMdd_HHmmss}.png";
+                string targetPath = BuildUniqueTargetPath(directory, fileName);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(image));
+                using (var fs = new FileStream(targetPath, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                    encoder.Save(fs);
+                }
+
+                return FileOperationOutcome.Ok(Path.GetFileName(targetPath), new[] { targetPath });
+            } catch (Exception ex) {
+                return FileOperationOutcome.Fail(ex.Message);
+            }
+        }
+
+        public static FileOperationOutcome SaveClipboardTextAsFile(string directory, string textOverride = null) {
+            if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) {
+                return FileOperationOutcome.Fail("Target directory does not exist.");
+            }
+
+            try {
+                string text = textOverride;
+                if (text == null) {
+                    if (!Clipboard.ContainsText()) {
+                        return FileOperationOutcome.Fail("Clipboard does not contain text.");
+                    }
+                    text = Clipboard.GetText();
+                }
+                if (string.IsNullOrEmpty(text)) {
+                    return FileOperationOutcome.Fail("Clipboard text is empty.");
+                }
+
+                string fileName = $"Clipboard_{DateTime.Now:yyyyMMdd_HHmmss}.txt";
+                string targetPath = BuildUniqueTargetPath(directory, fileName);
+                File.WriteAllText(targetPath, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                return FileOperationOutcome.Ok(Path.GetFileName(targetPath), new[] { targetPath });
+            } catch (Exception ex) {
+                return FileOperationOutcome.Fail(ex.Message);
+            }
+        }
+
+        public static FileOperationOutcome CreateNewFile(string directory, string fileName, string initialContent = null) {
+            if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) {
+                return FileOperationOutcome.Fail("Target directory does not exist.");
+            }
+            if (!IsValidFileName(fileName, out string err)) {
+                return FileOperationOutcome.Fail(err);
+            }
+
+            try {
+                string targetPath = BuildUniqueTargetPath(directory, fileName.Trim());
+                if (!string.IsNullOrEmpty(initialContent)) {
+                    File.WriteAllText(targetPath, initialContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                } else {
+                    using (File.Create(targetPath)) {
+                    }
+                }
+                return FileOperationOutcome.Ok(Path.GetFileName(targetPath), new[] { targetPath });
+            } catch (Exception ex) {
+                return FileOperationOutcome.Fail(ex.Message);
+            }
+        }
+
+        public static string ResolveSmartDirectoryInput(string rawInput) {
+            if (string.IsNullOrWhiteSpace(rawInput)) {
+                return string.Empty;
+            }
+
+            string trimmed = rawInput.Trim();
+            if (trimmed.Length >= 2 && ((trimmed[0] == '"' && trimmed[trimmed.Length - 1] == '"')
+                || (trimmed[0] == '\'' && trimmed[trimmed.Length - 1] == '\''))) {
+                trimmed = trimmed.Substring(1, trimmed.Length - 2).Trim();
+            }
+
+            if (string.IsNullOrEmpty(trimmed)) {
+                return string.Empty;
+            }
+
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (trimmed == "~") {
+                return userProfile;
+            }
+            if (trimmed.StartsWith("~\\", StringComparison.Ordinal) || trimmed.StartsWith("~/", StringComparison.Ordinal)) {
+                trimmed = Path.Combine(userProfile, trimmed.Substring(2));
+            } else {
+                switch (trimmed.ToLowerInvariant()) {
+                    case "desktop":
+                    case "桌面":
+                        return Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+                    case "downloads":
+                    case "下载":
+                        return Path.Combine(userProfile, "Downloads");
+                    case "documents":
+                    case "文档":
+                    case "文稿":
+                        return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                    case "pictures":
+                    case "图片":
+                        return Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+                    case "music":
+                    case "音乐":
+                        return Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
+                    case "videos":
+                    case "视频":
+                        return Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+                    case "temp":
+                        return Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar);
+                }
+            }
+
+            string expanded = Environment.ExpandEnvironmentVariables(trimmed).Replace('/', '\\');
+            if (expanded.Length == 2 && expanded[1] == ':') {
+                expanded += @"\";
+            }
+            return expanded;
+        }
+
+        public static IReadOnlyList<string> GetDirectoryAutocompleteMatches(string partialInput, int maxResults = 25) {
+            string resolved = ResolveSmartDirectoryInput(partialInput);
+            if (string.IsNullOrWhiteSpace(resolved)) {
+                return Array.Empty<string>();
+            }
+
+            try {
+                string searchParent;
+                string prefix;
+                if (resolved.EndsWith("\\", StringComparison.Ordinal) && Directory.Exists(resolved)) {
+                    searchParent = resolved;
+                    prefix = string.Empty;
+                } else {
+                    searchParent = Path.GetDirectoryName(resolved);
+                    prefix = Path.GetFileName(resolved) ?? string.Empty;
+                }
+
+                if (string.IsNullOrWhiteSpace(searchParent) || !Directory.Exists(searchParent)) {
+                    return Array.Empty<string>();
+                }
+
+                return Directory.EnumerateDirectories(searchParent)
+                    .Where(d => string.IsNullOrEmpty(prefix)
+                        || Path.GetFileName(d).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(d => Path.GetFileName(d), NaturalStringComparer.Instance)
+                    .Take(Math.Max(1, maxResults))
+                    .ToList();
+            } catch {
+                return Array.Empty<string>();
+            }
+        }
+
+        public static Tuple<int, int> ComputeRenameSelectionRange(string name, bool isDirectory, int stage) {
+            if (string.IsNullOrEmpty(name)) {
+                return Tuple.Create(0, 0);
+            }
+
+            if (isDirectory) {
+                return Tuple.Create(0, name.Length);
+            }
+
+            int dotIndex = name.LastIndexOf('.');
+            if (dotIndex <= 0 || dotIndex >= name.Length - 1) {
+                return Tuple.Create(0, name.Length);
+            }
+
+            int mode = ((stage % 3) + 3) % 3;
+            switch (mode) {
+                case 0:
+                    return Tuple.Create(0, dotIndex); // stem without extension
+                case 1:
+                    return Tuple.Create(0, name.Length); // full name
+                default:
+                    return Tuple.Create(dotIndex + 1, name.Length - dotIndex - 1); // extension only
             }
         }
 
@@ -357,8 +591,12 @@ namespace WinFinder.Backend {
                 : FileOperationOutcome.Fail(firstError ?? "Some items could not be deleted.");
         }
 
-        public static FileOperationOutcome CopyOrMoveItems(IEnumerable<string> sourcePaths, string destinationDirectory, bool move) {
-            return CopyOrMoveItemsWithProgress(sourcePaths, destinationDirectory, move, progress: null, cancellationToken: CancellationToken.None);
+        public static FileOperationOutcome CopyOrMoveItems(
+            IEnumerable<string> sourcePaths,
+            string destinationDirectory,
+            bool move,
+            Func<FileConflictInfo, FileConflictResolution> conflictResolver = null) {
+            return CopyOrMoveItemsWithProgress(sourcePaths, destinationDirectory, move, progress: null, cancellationToken: CancellationToken.None, conflictResolver: conflictResolver);
         }
 
         public static FileOperationOutcome CopyOrMoveItemsWithProgress(
@@ -366,7 +604,8 @@ namespace WinFinder.Backend {
             string destinationDirectory,
             bool move,
             IProgress<FileTransferProgress> progress,
-            CancellationToken cancellationToken) {
+            CancellationToken cancellationToken,
+            Func<FileConflictInfo, FileConflictResolution> conflictResolver = null) {
             if (string.IsNullOrWhiteSpace(destinationDirectory) || !Directory.Exists(destinationDirectory)) {
                 return FileOperationOutcome.Fail("Destination directory does not exist.");
             }
@@ -402,9 +641,11 @@ namespace WinFinder.Backend {
             var stopwatch = Stopwatch.StartNew();
             int completedFiles = 0;
             long completedBytes = 0;
+            int skippedCount = 0;
             var createdPaths = new List<string>();
             var movedPairs = new List<Tuple<string, string>>();
             string firstError = null;
+            FileConflictAction? stickyConflictAction = null;
 
             Action<string> emitProgress = currentName => {
                 if (progress == null) return;
@@ -440,35 +681,88 @@ namespace WinFinder.Backend {
                         }
                     }
 
-                    string sourceParent = Path.GetDirectoryName(normalizedSource) ?? string.Empty;
-                    if (move && string.Equals(sourceParent.TrimEnd(Path.DirectorySeparatorChar), normalizedDest, StringComparison.OrdinalIgnoreCase)) {
+                    string sourceParent = (Path.GetDirectoryName(normalizedSource) ?? string.Empty)
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    bool isSameFolder = string.Equals(sourceParent, normalizedDest, StringComparison.OrdinalIgnoreCase);
+                    if (move && isSameFolder) {
+                        skippedCount++;
                         continue;
                     }
 
-                    string targetPath = BuildUniqueTargetPath(destinationDirectory, itemName);
+                    string directTarget = Path.Combine(destinationDirectory, itemName);
+                    bool targetExists = File.Exists(directTarget) || Directory.Exists(directTarget);
+                    bool overwriteTarget = false;
+                    string targetPath;
+
+                    if (isSameFolder) {
+                        targetPath = BuildUniqueTargetPath(destinationDirectory, itemName);
+                    } else if (!targetExists) {
+                        targetPath = directTarget;
+                    } else if (conflictResolver == null) {
+                        targetPath = BuildUniqueTargetPath(destinationDirectory, itemName);
+                    } else {
+                        FileConflictAction decision;
+                        if (stickyConflictAction.HasValue) {
+                            decision = stickyConflictAction.Value;
+                        } else {
+                            FileConflictInfo info = BuildConflictInfo(normalizedSource, directTarget, isDir, move);
+                            FileConflictResolution resolution = conflictResolver(info) ?? new FileConflictResolution(FileConflictAction.KeepBoth);
+                            decision = resolution.Action;
+                            if (resolution.ApplyToAll && decision != FileConflictAction.Cancel) {
+                                stickyConflictAction = decision;
+                            }
+                        }
+
+                        if (decision == FileConflictAction.Cancel) {
+                            throw new OperationCanceledException(cancellationToken);
+                        }
+                        if (decision == FileConflictAction.Skip) {
+                            skippedCount++;
+                            continue;
+                        }
+                        if (decision == FileConflictAction.Replace) {
+                            targetPath = directTarget;
+                            overwriteTarget = true;
+                        } else {
+                            targetPath = BuildUniqueTargetPath(destinationDirectory, itemName);
+                        }
+                    }
 
                     if (isDir) {
-                        if (move && IsSameVolume(normalizedSource, targetPath)) {
+                        if (overwriteTarget && File.Exists(targetPath)) {
+                            File.SetAttributes(targetPath, FileAttributes.Normal);
+                            File.Delete(targetPath);
+                        }
+
+                        if (move && IsSameVolume(normalizedSource, targetPath) && !Directory.Exists(targetPath)) {
                             emitProgress(itemName);
                             Directory.Move(normalizedSource, targetPath);
                             completedFiles++;
                         } else {
-                            CopyDirectoryStreaming(normalizedSource, targetPath, cancellationToken, ref completedFiles, ref completedBytes, emitProgress);
+                            CopyDirectoryStreaming(normalizedSource, targetPath, overwriteTarget, cancellationToken, ref completedFiles, ref completedBytes, emitProgress);
                             if (move) {
                                 Directory.Delete(normalizedSource, true);
                             }
                         }
                     } else {
+                        if (overwriteTarget && Directory.Exists(targetPath)) {
+                            Directory.Delete(targetPath, true);
+                        }
+
                         if (move && IsSameVolume(normalizedSource, targetPath)) {
                             emitProgress(itemName);
                             long len = 0;
                             try { len = new FileInfo(normalizedSource).Length; } catch { }
+                            if (overwriteTarget && File.Exists(targetPath)) {
+                                File.SetAttributes(targetPath, FileAttributes.Normal);
+                                File.Delete(targetPath);
+                            }
                             File.Move(normalizedSource, targetPath);
                             completedFiles++;
                             completedBytes += len;
                             emitProgress(itemName);
                         } else {
-                            CopyFileStreaming(normalizedSource, targetPath, cancellationToken, ref completedBytes, emitProgress);
+                            CopyFileStreaming(normalizedSource, targetPath, overwriteTarget, cancellationToken, ref completedBytes, emitProgress);
                             completedFiles++;
                             emitProgress(itemName);
                             if (move) {
@@ -495,11 +789,44 @@ namespace WinFinder.Backend {
                 return FileOperationOutcome.Ok(affectedPaths: createdPaths, movedPairs: movedPairs);
             }
 
+            if (createdPaths.Count == 0 && skippedCount > 0 && firstError == null) {
+                return FileOperationOutcome.Ok(LocalizationStrings.ToastSkippedAllConflicts, Array.Empty<string>(), Array.Empty<Tuple<string, string>>());
+            }
+
             if (createdPaths.Count > 0) {
                 return FileOperationOutcome.Fail(firstError);
             }
 
             return FileOperationOutcome.Fail(firstError ?? "Operation could not be completed.");
+        }
+
+        private static FileConflictInfo BuildConflictInfo(string sourcePath, string existingTargetPath, bool isDir, bool isMove) {
+            var info = new FileConflictInfo {
+                ItemName = Path.GetFileName(sourcePath),
+                SourcePath = sourcePath,
+                ExistingTargetPath = existingTargetPath,
+                IsDirectory = isDir,
+                IsMove = isMove
+            };
+            try {
+                if (isDir) {
+                    if (Directory.Exists(sourcePath)) info.SourceModified = Directory.GetLastWriteTime(sourcePath);
+                    if (Directory.Exists(existingTargetPath)) info.ExistingModified = Directory.GetLastWriteTime(existingTargetPath);
+                } else {
+                    if (File.Exists(sourcePath)) {
+                        var fi = new FileInfo(sourcePath);
+                        info.SourceSize = fi.Length;
+                        info.SourceModified = fi.LastWriteTime;
+                    }
+                    if (File.Exists(existingTargetPath)) {
+                        var ei = new FileInfo(existingTargetPath);
+                        info.ExistingSize = ei.Length;
+                        info.ExistingModified = ei.LastWriteTime;
+                    }
+                }
+            } catch {
+            }
+            return info;
         }
 
         public static FileOperationOutcome DuplicateItems(IEnumerable<string> sourcePaths, IProgress<FileTransferProgress> progress = null, CancellationToken cancellationToken = default(CancellationToken)) {
@@ -586,6 +913,7 @@ namespace WinFinder.Backend {
         private static void CopyFileStreaming(
             string sourceFile,
             string destFile,
+            bool overwrite,
             CancellationToken cancellationToken,
             ref long completedBytes,
             Action<string> emitProgress) {
@@ -594,9 +922,13 @@ namespace WinFinder.Backend {
             string fileName = Path.GetFileName(sourceFile);
             long lastReportBytes = completedBytes;
 
+            if (overwrite && File.Exists(destFile)) {
+                try { File.SetAttributes(destFile, FileAttributes.Normal); } catch { }
+            }
+
             try {
                 using (var src = new FileStream(sourceFile, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, FileOptions.SequentialScan))
-                using (var dst = new FileStream(destFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize)) {
+                using (var dst = new FileStream(destFile, overwrite ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize)) {
                     int read;
                     while ((read = src.Read(buffer, 0, buffer.Length)) > 0) {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -609,7 +941,9 @@ namespace WinFinder.Backend {
                     }
                 }
             } catch (OperationCanceledException) {
-                try { if (File.Exists(destFile)) File.Delete(destFile); } catch { }
+                if (!overwrite) {
+                    try { if (File.Exists(destFile)) File.Delete(destFile); } catch { }
+                }
                 throw;
             }
         }
@@ -617,6 +951,7 @@ namespace WinFinder.Backend {
         private static void CopyDirectoryStreaming(
             string sourceDir,
             string destDir,
+            bool overwrite,
             CancellationToken cancellationToken,
             ref int completedFiles,
             ref long completedBytes,
@@ -626,7 +961,7 @@ namespace WinFinder.Backend {
             foreach (string file in Directory.GetFiles(sourceDir)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 string destFile = Path.Combine(destDir, Path.GetFileName(file));
-                CopyFileStreaming(file, destFile, cancellationToken, ref completedBytes, emitProgress);
+                CopyFileStreaming(file, destFile, overwrite, cancellationToken, ref completedBytes, emitProgress);
                 completedFiles++;
                 emitProgress(Path.GetFileName(file));
             }
@@ -634,7 +969,7 @@ namespace WinFinder.Backend {
             foreach (string subDir in Directory.GetDirectories(sourceDir)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 string destSubDir = Path.Combine(destDir, Path.GetFileName(subDir));
-                CopyDirectoryStreaming(subDir, destSubDir, cancellationToken, ref completedFiles, ref completedBytes, emitProgress);
+                CopyDirectoryStreaming(subDir, destSubDir, overwrite, cancellationToken, ref completedFiles, ref completedBytes, emitProgress);
             }
         }
 

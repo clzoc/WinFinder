@@ -59,6 +59,45 @@ namespace WinFinder {
             }
         }
 
+        private bool _isRenaming;
+        public bool IsRenaming {
+            get => _isRenaming;
+            set {
+                if (_isRenaming != value) {
+                    _isRenaming = value;
+                    OnPropertyChanged(nameof(IsRenaming));
+                    OnPropertyChanged(nameof(NameDisplayVisibility));
+                    OnPropertyChanged(nameof(RenameBoxVisibility));
+                }
+            }
+        }
+
+        private string _renameText = string.Empty;
+        public string RenameText {
+            get => _renameText;
+            set {
+                string val = value ?? string.Empty;
+                if (!string.Equals(_renameText, val, StringComparison.Ordinal)) {
+                    _renameText = val;
+                    OnPropertyChanged(nameof(RenameText));
+                }
+            }
+        }
+
+        public Visibility NameDisplayVisibility => _isRenaming ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility RenameBoxVisibility => _isRenaming ? Visibility.Visible : Visibility.Collapsed;
+
+        private bool _isDropTarget;
+        public bool IsDropTarget {
+            get => _isDropTarget;
+            set {
+                if (_isDropTarget != value) {
+                    _isDropTarget = value;
+                    OnPropertyChanged(nameof(IsDropTarget));
+                }
+            }
+        }
+
         public double ItemOpacity => (_isHidden || _isCut) ? 0.52 : 1.0;
 
         private FileTagColor _tagColor = FileTagColor.None;
@@ -199,7 +238,27 @@ namespace WinFinder {
                     _fullPath = value;
                     OnPropertyChanged(nameof(FullPath));
                     OnPropertyChanged(nameof(ParentDirectory));
+                    OnPropertyChanged(nameof(ItemTooltip));
                 }
+            }
+        }
+
+        public string ItemTooltip {
+            get {
+                string name = string.IsNullOrWhiteSpace(_x0) ? _fullPath : _x0;
+                var parts = new System.Collections.Generic.List<string>(3);
+                if (!string.IsNullOrWhiteSpace(_x2)) parts.Add(_x2);
+                if (!string.IsNullOrWhiteSpace(_sizeDisplay) && _sizeDisplay != "—") parts.Add(_sizeDisplay);
+                if (!string.IsNullOrWhiteSpace(_x1)) parts.Add(_x1);
+
+                string meta = parts.Count > 0 ? string.Join("  ·  ", parts) : string.Empty;
+                if (!string.IsNullOrWhiteSpace(meta) && !string.IsNullOrWhiteSpace(_fullPath)) {
+                    return $"{name}\n{meta}\n{_fullPath}";
+                }
+                if (!string.IsNullOrWhiteSpace(_fullPath)) {
+                    return $"{name}\n{_fullPath}";
+                }
+                return name ?? string.Empty;
             }
         }
 
@@ -228,6 +287,7 @@ namespace WinFinder {
             set {
                 _x0 = value;
                 OnPropertyChanged(nameof(X0));
+                OnPropertyChanged(nameof(ItemTooltip));
             }
         }
 
@@ -236,6 +296,7 @@ namespace WinFinder {
             set {
                 _x1 = value;
                 OnPropertyChanged(nameof(X1));
+                OnPropertyChanged(nameof(ItemTooltip));
             }
         }
 

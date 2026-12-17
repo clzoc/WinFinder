@@ -43,6 +43,13 @@ namespace WinFinder.Tests {
             Run("DiskSpaceAnalyzer aggregates trees and computes bounded squarified treemap tiles", DiskSpaceAnalyzerEndToEnd);
             Run("ImageBatchConverter converts formats and resizes images accurately", ImageBatchConverterEndToEnd);
             Run("WorkspacePane Type-Ahead matching prioritizes prefix matches cleanly", TypeAheadMatchWorks);
+            Run("FileOperationsService conflict resolver handles Replace, KeepBoth, Skip, and ApplyToAll", FileOperationsConflictResolutionEndToEnd);
+            Run("FileOperationsService resolves smart paths, quotes, aliases, and directory autocomplete", SmartPathInputAndAutocompleteEndToEnd);
+            Run("FileOperationsService computes F2 inline rename selection ranges cleanly", InlineRenameSelectionRangeCyclesCleanly);
+            Run("FileOperationsService saves clipboard text and custom file templates safely", ClipboardTextSaveAndCustomFileCreationWorks);
+            Run("QuickJumpDialog scores exact, prefix, word-boundary, and fuzzy subsequence matches", QuickJumpScoringRanksMatchesIntelligently);
+            Run("AppSettings persists sort, group, and sidebar preferences and sanitizes invalid sort columns", AppSettingsPersistsSortGroupAndSidebar);
+            Run("MyStruct formats rich ItemTooltip with metadata and full path", MyStructBuildsRichItemTooltip);
 
             if (Failures.Count == 0) {
                 Console.WriteLine("All WinFinder.Tests passed.");
@@ -871,6 +878,193 @@ namespace WinFinder.Tests {
             };
             var match = FileGroupingHelper.FindTypeAheadMatch(items, "con");
             AssertTrue(match != null && match.X0 == "Controls", "Type-Ahead should prioritize prefix match 'Controls' over substring 'MyControls'.");
+        }
+
+        private static void FileOperationsConflictResolutionEndToEnd() {
+            string tempDir = CreateTempDirectory();
+            try {
+                string srcDir = Path.Combine(tempDir, "src");
+                string dstDir = Path.Combine(tempDir, "dst");
+                Directory.CreateDirectory(srcDir);
+                Directory.CreateDirectory(dstDir);
+
+                string srcA = Path.Combine(srcDir, "a.txt");
+                string srcB = Path.Combine(srcDir, "b.txt");
+                string dstA = Path.Combine(dstDir, "a.txt");
+                string dstB = Path.Combine(dstDir, "b.txt");
+
+                File.WriteAllText(srcA, "NEW_A");
+                File.WriteAllText(srcB, "NEW_B");
+                File.WriteAllText(dstA, "OLD_A");
+                File.WriteAllText(dstB, "OLD_B");
+
+                // 1) Skip all
+                int prompts = 0;
+                var skipRes = FileOperationsService.CopyOrMoveItems(
+                    new[] { srcA, srcB },
+                    dstDir,
+                    move: false,
+                    conflictResolver: info => {
+                        prompts++;
+                        return new FileConflictResolution(FileConflictAction.Skip, applyToAll: true);
+                    });
+                AssertTrue(skipRes.Success, "Skip-all transfer should succeed cleanly.");
+                AssertEqual(1, prompts, "ApplyToAll should only prompt once.");
+                AssertEqual("OLD_A", File.ReadAllText(dstA), "Skipped file A should remain untouched.");
+                AssertEqual("OLD_B", File.ReadAllText(dstB), "Skipped file B should remain untouched.");
+
+                // 2) Replace
+                var replaceRes = FileOperationsService.CopyOrMoveItems(
+                    new[] { srcA },
+                    dstDir,
+                    move: false,
+                    conflictResolver: _ => new FileConflictResolution(FileConflictAction.Replace));
+                AssertTrue(replaceRes.Success, "Replace transfer should succeed.");
+                AssertEqual("NEW_A", File.ReadAllText(dstA), "Replaced file A should contain new contents.");
+
+                // 3) KeepBoth
+                var keepBothRes = FileOperationsService.CopyOrMoveItems(
+                    new[] { srcB },
+                    dstDir,
+                    move: false,
+                    conflictResolver: _ => new FileConflictResolution(FileConflictAction.KeepBoth));
+                AssertTrue(keepBothRes.Success && keepBothRes.AffectedPaths.Count == 1, "KeepBoth should create a renamed copy.");
+                AssertEqual("OLD_B", File.ReadAllText(dstB), "Original dstB must stay intact.");
+                AssertEqual("NEW_B", File.ReadAllText(keepBothRes.AffectedPaths[0]), "Renamed copy should have new contents.");
+
+                // 4) Same-folder copy should auto-KeepBoth WITHOUT invoking conflictResolver
+                int sameFolderPrompts = 0;
+                var sameRes = FileOperationsService.CopyOrMoveItems(
+                    new[] { srcA },
+                    srcDir,
+                    move: false,
+                    conflictResolver: _ => {
+                        sameFolderPrompts++;
+                        return new FileConflictResolution(FileConflictAction.Skip);
+                    });
+                AssertTrue(sameRes.Success && sameRes.AffectedPaths.Count == 1, "Same-folder copy should auto-create unique duplicate.");
+                AssertEqual(0, sameFolderPrompts, "Same-folder copy should not trigger conflict dialog.");
+            } finally {
+                TryDeleteDirectory(tempDir);
+            }
+        }
+
+        private static void SmartPathInputAndAutocompleteEndToEnd() {
+            string tempDir = CreateTempDirectory();
+            try {
+                string d1 = Path.Combine(tempDir, "AlphaDocs");
+                string d2 = Path.Combine(tempDir, "AlphaImages");
+                string d3 = Path.Combine(tempDir, "Beta");
+                Directory.CreateDirectory(d1);
+                Directory.CreateDirectory(d2);
+                Directory.CreateDirectory(d3);
+
+                // Quoted path stripping
+                string quoted = $"  \"{d1}\"  ";
+                AssertEqual(d1, FileOperationsService.ResolveSmartDirectoryInput(quoted), "Quotes should be stripped cleanly.");
+
+                // Home alias
+                string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                AssertEqual(userHome, FileOperationsService.ResolveSmartDirectoryInput("~"), "Tilde should resolve to UserProfile.");
+
+                // Autocomplete prefix matching
+                var matches = FileOperationsService.GetDirectoryAutocompleteMatches(Path.Combine(tempDir, "alp"));
+                AssertEqual(2, matches.Count, "Autocomplete should find 2 Alpha* folders.");
+                AssertEqual(d1, matches[0], "First autocomplete match should be AlphaDocs.");
+                AssertEqual(d2, matches[1], "Second autocomplete match should be AlphaImages.");
+            } finally {
+                TryDeleteDirectory(tempDir);
+            }
+        }
+
+        private static void InlineRenameSelectionRangeCyclesCleanly() {
+            var s0 = FileOperationsService.ComputeRenameSelectionRange("report.final.pdf", isDirectory: false, stage: 0);
+            AssertEqual(0, s0.Item1, "Stage 0 start");
+            AssertEqual(12, s0.Item2, "Stage 0 should select 'report.final'");
+
+            var s1 = FileOperationsService.ComputeRenameSelectionRange("report.final.pdf", isDirectory: false, stage: 1);
+            AssertEqual(0, s1.Item1, "Stage 1 start");
+            AssertEqual(16, s1.Item2, "Stage 1 should select full filename");
+
+            var s2 = FileOperationsService.ComputeRenameSelectionRange("report.final.pdf", isDirectory: false, stage: 2);
+            AssertEqual(13, s2.Item1, "Stage 2 start");
+            AssertEqual(3, s2.Item2, "Stage 2 should select extension 'pdf'");
+
+            var dirRange = FileOperationsService.ComputeRenameSelectionRange("v0.2.0", isDirectory: true, stage: 0);
+            AssertEqual(0, dirRange.Item1, "Dir start");
+            AssertEqual(6, dirRange.Item2, "Directory should always select full name even with dots");
+        }
+
+        private static void ClipboardTextSaveAndCustomFileCreationWorks() {
+            string tempDir = CreateTempDirectory();
+            try {
+                var textOut = FileOperationsService.SaveClipboardTextAsFile(tempDir, "Hello WinFinder!");
+                AssertTrue(textOut.Success && textOut.AffectedPaths.Count == 1, "Saving clipboard text should succeed.");
+                AssertEqual("Hello WinFinder!", File.ReadAllText(textOut.AffectedPaths[0]), "Saved text content mismatch.");
+
+                var mdOut = FileOperationsService.CreateNewFile(tempDir, "notes.md");
+                AssertTrue(mdOut.Success && File.Exists(mdOut.AffectedPaths[0]), "Creating markdown file should succeed.");
+                AssertEqual("notes.md", mdOut.Message, "Created filename mismatch.");
+            } finally {
+                TryDeleteDirectory(tempDir);
+            }
+        }
+
+        private static void QuickJumpScoringRanksMatchesIntelligently() {
+            var exact = new WinFinder.Controls.QuickJumpEntry { Category = "Folder", Title = "docs", Subtitle = @"C:\docs" };
+            var prefix = new WinFinder.Controls.QuickJumpEntry { Category = "Folder", Title = "docs_archive", Subtitle = @"C:\docs_archive" };
+            var boundary = new WinFinder.Controls.QuickJumpEntry { Category = "Folder", Title = "my-docs", Subtitle = @"C:\my-docs" };
+            var fuzzy = new WinFinder.Controls.QuickJumpEntry { Category = "Command", Title = "Duplicate Finder", Subtitle = "Ctrl+Shift+D" };
+
+            int sExact = WinFinder.Controls.QuickJumpEntry.Score(exact, "docs");
+            int sPrefix = WinFinder.Controls.QuickJumpEntry.Score(prefix, "docs");
+            int sBoundary = WinFinder.Controls.QuickJumpEntry.Score(boundary, "docs");
+            AssertTrue(sExact > sPrefix && sPrefix > sBoundary && sBoundary > 0, "Scoring must rank exact > prefix > word boundary.");
+
+            int sFuzzy = WinFinder.Controls.QuickJumpEntry.Score(fuzzy, "dupf");
+            AssertTrue(sFuzzy > 0, "Subsequence fuzzy query 'dupf' should match 'Duplicate Finder'.");
+            AssertEqual(0, WinFinder.Controls.QuickJumpEntry.Score(fuzzy, "zzzzz"), "Unrelated query should score 0.");
+        }
+
+        private static void AppSettingsPersistsSortGroupAndSidebar() {
+            string tempDir = CreateTempDirectory();
+            try {
+                string file = Path.Combine(tempDir, "settings_r2.json");
+                var s = new AppSettings {
+                    SortProperty = "X1",
+                    SortDescending = true,
+                    GroupMode = FileGroupMode.Kind,
+                    IsSidebarVisible = false
+                };
+                s.Save(file);
+
+                var loaded = AppSettings.Load(file);
+                AssertEqual("X1", loaded.SortProperty, "SortProperty should persist.");
+                AssertTrue(loaded.SortDescending, "SortDescending should persist.");
+                AssertEqual(FileGroupMode.Kind, loaded.GroupMode, "GroupMode should persist.");
+                AssertTrue(!loaded.IsSidebarVisible, "IsSidebarVisible should persist.");
+
+                // Corrupt sort column must sanitize back to X0
+                loaded.SortProperty = "INVALID_COL";
+                loaded.Save(file);
+                var sanitized = AppSettings.Load(file);
+                AssertEqual("X0", sanitized.SortProperty, "Invalid SortProperty should sanitize to X0.");
+            } finally {
+                TryDeleteDirectory(tempDir);
+            }
+        }
+
+        private static void MyStructBuildsRichItemTooltip() {
+            var item = new MyStruct {
+                X0 = "spec.pdf",
+                X2 = "PDF",
+                SizeDisplay = "1.5 MB",
+                X1 = "2026-12-17 10:00",
+                FullPath = @"C:\Work\spec.pdf"
+            };
+            string tip = item.ItemTooltip;
+            AssertTrue(tip.Contains("spec.pdf") && tip.Contains("PDF") && tip.Contains("1.5 MB") && tip.Contains(@"C:\Work\spec.pdf"),
+                "ItemTooltip should include filename, kind, size, and full path.");
         }
 
         private static string CreateTempDirectory() {

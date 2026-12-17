@@ -112,6 +112,8 @@
                         <ScrollViewer Grid.Column="1"
                                       HorizontalScrollBarVisibility="Hidden"
                                       VerticalScrollBarVisibility="Disabled"
+                                      Background="Transparent"
+                                      PreviewMouseLeftButtonDown="TabBarBackground_PreviewMouseLeftButtonDown"
                                       PreviewMouseWheel="PwdInfoScrollViewer_PreviewMouseWheel">
                             <StackPanel x:Name="TabsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
                         </ScrollViewer>
@@ -285,7 +287,7 @@
                                     </GridViewColumnHeader>
                                     <GridViewColumn.CellTemplate>
                                         <DataTemplate>
-                                            <Grid Opacity="{Binding ItemOpacity}" ToolTip="{Binding FullPath}">
+                                            <Grid Opacity="{Binding ItemOpacity}" ToolTip="{Binding ItemTooltip}">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="29"/>
                                                     <ColumnDefinition Width="Auto"/>
@@ -307,13 +309,36 @@
                                                          VerticalAlignment="Center"
                                                          Fill="{Binding TagBrush}"
                                                          Visibility="{Binding TagVisibility}"/>
-                                                <TextBlock Grid.Column="2"
-                                                           Text="{Binding X0}"
-                                                           Margin="5,0,6,0"
-                                                           FontSize="15"
-                                                           FontFamily="Microsoft YaHei UI"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           VerticalAlignment="Center"/>
+                                                <Grid Grid.Column="2" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding X0}"
+                                                               Visibility="{Binding NameDisplayVisibility}"
+                                                               Margin="5,0,6,0"
+                                                               FontSize="15"
+                                                               FontFamily="Microsoft YaHei UI"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center"/>
+                                                    <local:SquircleBorder Visibility="{Binding RenameBoxVisibility}"
+                                                                          CornerRadius="7.5"
+                                                                          Background="{DynamicResource InputBackgroundBrush}"
+                                                                          BorderBrush="{DynamicResource InputFocusBorderBrush}"
+                                                                          BorderThickness="1.5"
+                                                                          Margin="2,2,4,2"
+                                                                          Height="26"
+                                                                          VerticalAlignment="Center">
+                                                        <TextBox Text="{Binding RenameText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Background="Transparent"
+                                                                 BorderThickness="0"
+                                                                 Foreground="{DynamicResource PrimaryTextBrush}"
+                                                                 CaretBrush="{DynamicResource AccentBrush}"
+                                                                 FontSize="14.5"
+                                                                 FontFamily="Microsoft YaHei UI"
+                                                                 Padding="5,0,5,0"
+                                                                 VerticalContentAlignment="Center"
+                                                                 IsVisibleChanged="InlineRenameBox_IsVisibleChanged"
+                                                                 PreviewKeyDown="InlineRenameBox_PreviewKeyDown"
+                                                                 LostKeyboardFocus="InlineRenameBox_LostKeyboardFocus"/>
+                                                    </local:SquircleBorder>
+                                                </Grid>
                                                 <TextBlock Grid.Column="3"
                                                            Text="{Binding RelativeSubpath}"
                                                            Visibility="{Binding RelativeSubpathVisibility}"
@@ -451,7 +476,7 @@
                                 <Grid Opacity="{Binding ItemOpacity}"
                                       Width="{Binding ElementName=RootPane, Path=GridTileWidth}"
                                       Height="{Binding ElementName=RootPane, Path=GridTileHeight}"
-                                      ToolTip="{Binding FullPath}">
+                                      ToolTip="{Binding ItemTooltip}">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="*"/>
                                         <RowDefinition Height="38"/>
@@ -482,17 +507,41 @@
                                                  Fill="{Binding TagBrush}"
                                                  Visibility="{Binding TagVisibility}"/>
                                     </Grid>
-                                    <TextBlock Grid.Row="1"
-                                               Margin="6,0,6,4"
-                                               FontSize="14"
-                                               FontFamily="Microsoft YaHei UI"
-                                               Text="{Binding X0}"
-                                               TextAlignment="Center"
-                                               TextWrapping="Wrap"
-                                               TextTrimming="CharacterEllipsis"
-                                               MaxHeight="38"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Top"/>
+                                    <Grid Grid.Row="1">
+                                        <TextBlock Visibility="{Binding NameDisplayVisibility}"
+                                                   Margin="6,0,6,4"
+                                                   FontSize="14"
+                                                   FontFamily="Microsoft YaHei UI"
+                                                   Text="{Binding X0}"
+                                                   TextAlignment="Center"
+                                                   TextWrapping="Wrap"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxHeight="38"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Top"/>
+                                        <local:SquircleBorder Visibility="{Binding RenameBoxVisibility}"
+                                                              CornerRadius="7.5"
+                                                              Background="{DynamicResource InputBackgroundBrush}"
+                                                              BorderBrush="{DynamicResource InputFocusBorderBrush}"
+                                                              BorderThickness="1.5"
+                                                              Margin="4,1,4,4"
+                                                              Height="26"
+                                                              VerticalAlignment="Top">
+                                            <TextBox Text="{Binding RenameText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     Background="Transparent"
+                                                     BorderThickness="0"
+                                                     Foreground="{DynamicResource PrimaryTextBrush}"
+                                                     CaretBrush="{DynamicResource AccentBrush}"
+                                                     FontSize="13.5"
+                                                     FontFamily="Microsoft YaHei UI"
+                                                     TextAlignment="Center"
+                                                     Padding="4,0,4,0"
+                                                     VerticalContentAlignment="Center"
+                                                     IsVisibleChanged="InlineRenameBox_IsVisibleChanged"
+                                                     PreviewKeyDown="InlineRenameBox_PreviewKeyDown"
+                                                     LostKeyboardFocus="InlineRenameBox_LostKeyboardFocus"/>
+                                        </local:SquircleBorder>
+                                    </Grid>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -622,6 +671,29 @@
                                           BorderBrush="{DynamicResource AccentBrush}"
                                           BorderThickness="2"
                                           Background="#1A3B82F6"/>
+
+                    <!-- Floating Drag & Drop Action Pill -->
+                    <local:SquircleBorder x:Name="DropActionBadge"
+                                          Visibility="Collapsed"
+                                          Panel.ZIndex="26"
+                                          IsHitTestVisible="False"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Bottom"
+                                          Margin="0,0,0,14"
+                                          Padding="14,6"
+                                          CornerRadius="12"
+                                          Background="{DynamicResource ToastBackgroundBrush}"
+                                          BorderBrush="{DynamicResource AccentBrush}"
+                                          BorderThickness="1.2">
+                        <local:SquircleBorder.Effect>
+                            <DropShadowEffect Color="#000000" Opacity="0.28" BlurRadius="14" ShadowDepth="4" Direction="270"/>
+                        </local:SquircleBorder.Effect>
+                        <TextBlock x:Name="DropActionText"
+                                   Foreground="{DynamicResource ToastTextBrush}"
+                                   FontFamily="Microsoft YaHei UI"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"/>
+                    </local:SquircleBorder>
                 </Grid>
             </Grid>
 
@@ -735,16 +807,39 @@
                       Stroke="{DynamicResource DividerBrush}"
                       StrokeThickness="1"/>
 
-                <ScrollViewer x:Name="BreadcrumbScroll"
-                              FocusVisualStyle="{x:Null}"
-                              HorizontalScrollBarVisibility="Hidden"
-                              VerticalScrollBarVisibility="Disabled"
-                              Margin="6,1,6,0"
-                              HorizontalAlignment="Stretch"
-                              VerticalAlignment="Center"
-                              PreviewMouseWheel="PwdInfoScrollViewer_PreviewMouseWheel">
-                    <StackPanel x:Name="pwdInfo" Background="Transparent" Orientation="Horizontal"/>
-                </ScrollViewer>
+                <Grid Margin="6,1,6,0" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <ScrollViewer x:Name="BreadcrumbScroll"
+                                  Grid.Column="0"
+                                  FocusVisualStyle="{x:Null}"
+                                  HorizontalScrollBarVisibility="Hidden"
+                                  VerticalScrollBarVisibility="Disabled"
+                                  HorizontalAlignment="Stretch"
+                                  VerticalAlignment="Center"
+                                  PreviewMouseWheel="PwdInfoScrollViewer_PreviewMouseWheel">
+                        <StackPanel x:Name="pwdInfo" Background="Transparent" Orientation="Horizontal"/>
+                    </ScrollViewer>
+                    <Button x:Name="CopyPathQuickButton"
+                            Grid.Column="1"
+                            Style="{StaticResource FooterMicroButtonStyle}"
+                            Width="28"
+                            Height="28"
+                            Margin="4,0,2,0"
+                            Click="CopyPathQuickButton_Click"
+                            ToolTip="{x:Static utils:LocalizationStrings.TooltipCopyCurrentPath}">
+                        <Path Data="M 4.5,4.5 H 11.5 V 12.5 H 4.5 Z M 2.5,2.5 H 9.5 V 4.5 M 2.5,2.5 V 10.5 H 4.5"
+                              Stroke="{DynamicResource SecondaryTextBrush}"
+                              StrokeThickness="1.35"
+                              StrokeLineJoin="Round"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              Width="14"
+                              Height="14"/>
+                    </Button>
+                </Grid>
 
                 <!-- Inline Editable Address Box (continuous-curvature squircle) -->
                 <local:SquircleBorder x:Name="PathEditContainer"

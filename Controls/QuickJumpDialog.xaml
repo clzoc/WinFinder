@@ -53,7 +53,7 @@
 
                 <Grid Grid.Column="1" VerticalAlignment="Center" Margin="4,0,8,0">
                     <TextBlock x:Name="PlaceholderText"
-                               Text="{x:Static utils:LocalizationStrings.QuickJumpPlaceholder}"
+                               Text="{x:Static utils:LocalizationStrings.QuickJumpPlaceholderHint}"
                                Foreground="{DynamicResource MutedTextBrush}"
                                FontFamily="Microsoft YaHei UI"
                                FontSize="15.5"

@@ -7,6 +7,9 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
+using WinFinder.Backend;
+using WinFinder.Utilities;
+
 namespace WinFinder.Controls {
     public sealed class QuickJumpEntry {
         public string Category { get; set; } = string.Empty;
@@ -14,6 +17,67 @@ namespace WinFinder.Controls {
         public string Subtitle { get; set; } = string.Empty;
         public string TargetPath { get; set; } = string.Empty;
         public Action Action { get; set; }
+        public bool IsCommand { get; set; }
+        public bool RevealFile { get; set; }
+
+        public static int Score(QuickJumpEntry entry, string query) {
+            if (entry == null) return 0;
+            string q = (query ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(q)) return 1;
+
+            string title = entry.Title ?? string.Empty;
+            string sub = entry.Subtitle ?? string.Empty;
+            string cat = entry.Category ?? string.Empty;
+
+            string[] tokens = q.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            int totalScore = 0;
+            foreach (string token in tokens) {
+                int tokenScore = ScoreToken(title, sub, cat, token);
+                if (tokenScore <= 0) {
+                    return 0;
+                }
+                totalScore += tokenScore;
+            }
+            return totalScore;
+        }
+
+        private static int ScoreToken(string title, string sub, string cat, string token) {
+            if (string.Equals(title, token, StringComparison.OrdinalIgnoreCase)) {
+                return 1000;
+            }
+            if (title.StartsWith(token, StringComparison.OrdinalIgnoreCase)) {
+                return 650;
+            }
+            int titleIdx = title.IndexOf(token, StringComparison.OrdinalIgnoreCase);
+            if (titleIdx > 0) {
+                char prev = title[titleIdx - 1];
+                bool wordBoundary = prev == ' ' || prev == '-' || prev == '_' || prev == '.' || prev == '\\' || prev == '/';
+                return wordBoundary ? 420 : 280;
+            }
+            if (sub.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0) {
+                return 170;
+            }
+            if (cat.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0) {
+                return 130;
+            }
+            if (IsSubsequenceMatch(title, token)) {
+                return 80;
+            }
+            return 0;
+        }
+
+        private static bool IsSubsequenceMatch(string text, string pattern) {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(pattern) || pattern.Length > text.Length) {
+                return false;
+            }
+            int pi = 0;
+            for (int ti = 0; ti < text.Length && pi < pattern.Length; ti++) {
+                if (char.ToLowerInvariant(text[ti]) == char.ToLowerInvariant(pattern[pi])) {
+                    pi++;
+                }
+            }
+            return pi == pattern.Length;
+        }
     }
 
     public partial class QuickJumpDialog : Window {
@@ -52,43 +116,59 @@ namespace WinFinder.Controls {
             string query = (rawQuery ?? string.Empty).Trim();
             filteredEntries.Clear();
 
-            if (!string.IsNullOrWhiteSpace(query) && Directory.Exists(query)) {
-                filteredEntries.Add(new QuickJumpEntry {
-                    Category = "Path",
-                    Title = query,
-                    Subtitle = query,
-                    TargetPath = query
-                });
+            bool commandsOnly = query.StartsWith(">", StringComparison.Ordinal);
+            string effectiveQuery = commandsOnly ? query.Substring(1).Trim() : query;
+
+            if (!commandsOnly && !string.IsNullOrWhiteSpace(effectiveQuery)) {
+                string resolvedPath = FileOperationsService.ResolveSmartDirectoryInput(effectiveQuery);
+                if (!string.IsNullOrWhiteSpace(resolvedPath)) {
+                    if (Directory.Exists(resolvedPath)) {
+                        filteredEntries.Add(new QuickJumpEntry {
+                            Category = "Path",
+                            Title = Path.GetFileName(resolvedPath.TrimEnd('\\')) is string n && !string.IsNullOrWhiteSpace(n) ? n : resolvedPath,
+                            Subtitle = resolvedPath,
+                            TargetPath = resolvedPath
+                        });
+                    } else if (File.Exists(resolvedPath)) {
+                        filteredEntries.Add(new QuickJumpEntry {
+                            Category = LocalizationStrings.QuickJumpCategoryFile,
+                            Title = Path.GetFileName(resolvedPath),
+                            Subtitle = resolvedPath,
+                            TargetPath = resolvedPath,
+                            RevealFile = true
+                        });
+                    }
+                }
             }
 
-            if (string.IsNullOrEmpty(query)) {
-                filteredEntries.AddRange(allEntries);
+            IEnumerable<QuickJumpEntry> pool = commandsOnly
+                ? allEntries.Where(e => e.IsCommand || e.Action != null)
+                : allEntries;
+
+            if (string.IsNullOrEmpty(effectiveQuery)) {
+                filteredEntries.AddRange(pool);
             } else {
-                string[] tokens = query.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                foreach (QuickJumpEntry entry in allEntries) {
-                    if (MatchesAllTokens(entry, tokens)) {
-                        filteredEntries.Add(entry);
+                var scored = new List<Tuple<int, int, QuickJumpEntry>>();
+                int order = 0;
+                foreach (QuickJumpEntry entry in pool) {
+                    int score = QuickJumpEntry.Score(entry, effectiveQuery);
+                    if (score > 0) {
+                        scored.Add(Tuple.Create(score, order, entry));
                     }
+                    order++;
+                }
+                scored.Sort((a, b) => {
+                    int cmp = b.Item1.CompareTo(a.Item1);
+                    return cmp != 0 ? cmp : a.Item2.CompareTo(b.Item2);
+                });
+                foreach (var item in scored) {
+                    filteredEntries.Add(item.Item3);
                 }
             }
 
             RenderEntries();
             selectedIndex = filteredEntries.Count > 0 ? 0 : -1;
             UpdateSelectionVisuals();
-        }
-
-        private static bool MatchesAllTokens(QuickJumpEntry entry, string[] tokens) {
-            string title = entry.Title ?? string.Empty;
-            string sub = entry.Subtitle ?? string.Empty;
-            string cat = entry.Category ?? string.Empty;
-
-            foreach (string token in tokens) {
-                bool hit = title.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0
-                    || sub.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0
-                    || cat.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0;
-                if (!hit) return false;
-            }
-            return true;
         }
 
         private void RenderEntries() {

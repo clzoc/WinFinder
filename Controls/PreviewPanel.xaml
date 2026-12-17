@@ -122,12 +122,16 @@
                                           MinHeight="168"
                                           MaxHeight="240"
                                           Padding="10"
-                                          Margin="0,0,0,14">
+                                          Margin="0,0,0,14"
+                                          PreviewMouseWheel="PreviewStageBorder_PreviewMouseWheel">
                         <Grid>
                             <Image x:Name="PreviewImage"
                                    Visibility="Collapsed"
                                    Stretch="Uniform"
                                    MaxHeight="216"
+                                   Cursor="Hand"
+                                   ToolTip="{x:Static utils:LocalizationStrings.PreviewZoomTooltip}"
+                                   MouseLeftButtonUp="PreviewImage_MouseLeftButtonUp"
                                    RenderOptions.BitmapScalingMode="HighQuality"
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center">
@@ -135,6 +139,20 @@
                                     <DropShadowEffect Color="#28000000" BlurRadius="8" ShadowDepth="2" Direction="270"/>
                                 </Image.Effect>
                             </Image>
+
+                            <!-- Quick Copy Text Button (visible when inspecting code/text) -->
+                            <Button x:Name="CopyTextPreviewBtn"
+                                    Visibility="Collapsed"
+                                    Panel.ZIndex="10"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Top"
+                                    Margin="0,0,0,0"
+                                    Height="24"
+                                    Padding="8,0"
+                                    FontSize="11.5"
+                                    Style="{StaticResource InspectorActionButtonStyle}"
+                                    Click="CopyTextPreviewBtn_Click"
+                                    Content="{x:Static utils:LocalizationStrings.PreviewCopyTextBtn}"/>
 
                             <!-- Multi-Page PDF Flipper Overlay -->
                             <local:SquircleBorder x:Name="PdfPagerBar"

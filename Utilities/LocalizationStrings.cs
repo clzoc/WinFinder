@@ -444,6 +444,52 @@ namespace WinFinder.Utilities {
         public static string ImageConvertOutputSubfolder => IsChinese ? "输出至 converted 子目录" : "Create 'converted' Subfolder";
         public static string ImageConvertRunBtn => IsChinese ? "开始批量转换" : "Convert Images";
         public static string ToastImagesConverted(int count) => IsChinese ? $"已完成 {count} 张图片转换" : $"Converted {count} image(s)";
+
+        // High-frequency UX polish: inline rename, new templates, clipboard paste, conflict resolution, drag-drop & tabs
+        public static string MenuNewSubmenu => IsChinese ? "新建" : "New";
+        public static string MenuNewMarkdownFile => IsChinese ? "Markdown 文档 (.md)" : "Markdown Document (.md)";
+        public static string MenuNewCustomFile => IsChinese ? "空白文件..." : "Blank File...";
+        public static string DefaultNewMarkdownName => IsChinese ? "新建文档.md" : "New Note.md";
+        public static string NewCustomFilePrompt => IsChinese ? "输入文件名（含扩展名，如 notes.json）：" : "Enter file name (including extension, e.g. notes.json):";
+        public static string MenuMoreActions => IsChinese ? "整理与传输" : "Organize & Transfer";
+        public static string MenuToolsSubmenu => IsChinese ? "工具" : "Tools";
+        public static string MenuPasteClipboardImage => IsChinese ? "粘贴剪贴板图片 (.png)" : "Paste Clipboard Image (.png)";
+        public static string MenuPasteClipboardText => IsChinese ? "粘贴剪贴板文本 (.txt)" : "Paste Clipboard Text (.txt)";
+        public static string ToastClipboardImageSaved(string fileName) => IsChinese ? $"已将剪贴板图片保存为 {fileName}" : $"Saved clipboard image as {fileName}";
+        public static string ToastClipboardTextSaved(string fileName) => IsChinese ? $"已将剪贴板文本保存为 {fileName}" : $"Saved clipboard text as {fileName}";
+        public static string ToastSkippedAllConflicts => IsChinese ? "目标已存在，已跳过全部冲突项" : "Skipped all conflicting items";
+        public static string ToastTabReopened(string name) => IsChinese ? $"已恢复关闭的标签页「{name}」" : $"Reopened tab \"{name}\"";
+        public static string TabMenuReopenClosed => IsChinese ? "恢复刚关闭的标签页" : "Reopen Closed Tab";
+        public static string TooltipCopyCurrentPath => IsChinese ? "复制当前目录路径 (Ctrl+Shift+C)" : "Copy Current Folder Path (Ctrl+Shift+C)";
+        public static string DropBadgeMoveTo(string targetName) => IsChinese ? $"移动到「{targetName}」  (按住 Ctrl 复制)" : $"Move to \"{targetName}\"  (Hold Ctrl to Copy)";
+        public static string DropBadgeCopyTo(string targetName) => IsChinese ? $"复制到「{targetName}」  (按住 Shift 移动)" : $"Copy to \"{targetName}\"  (Hold Shift to Move)";
+        public static string DropBadgeAddToBasket => IsChinese ? "松开以加入跨目录暂存篮" : "Drop to add to Drop Basket";
+        public static string DropBadgePinToSidebar => IsChinese ? "松开以固定文件夹到侧边栏" : "Drop to pin folder to Sidebar";
+
+        public static string ConflictDialogTitle => IsChinese ? "目标位置已存在同名项目" : "Item Already Exists in Destination";
+        public static string ConflictSourceLabel => IsChinese ? "来源文件" : "Source";
+        public static string ConflictExistingLabel => IsChinese ? "现有文件" : "Existing";
+        public static string ConflictReplaceBtn => IsChinese ? "替换覆盖" : "Replace";
+        public static string ConflictKeepBothBtn => IsChinese ? "保留两者" : "Keep Both";
+        public static string ConflictSkipBtn => IsChinese ? "跳过" : "Skip";
+        public static string ConflictApplyToAll => IsChinese ? "对后续所有同名冲突应用相同操作" : "Apply to all remaining conflicts";
+
+        // Round 2 polish: Quick Look lightbox/copy, Miller Columns headers, Quick Jump tabs/commands, Sidebar toggle
+        public static string PreviewCopyTextBtn => IsChinese ? "复制文本" : "Copy Text";
+        public static string PreviewZoomTooltip => IsChinese ? "点击放大查看高清预览" : "Click for high-res lightbox view";
+        public static string ToastTextCopied => IsChinese ? "已复制文本内容到剪贴板" : "Copied text content to clipboard";
+        public static string ToastMetadataCopied(string label) => IsChinese ? $"已复制「{label}」到剪贴板" : $"Copied {label} to clipboard";
+        public static string LightboxFitBtn => IsChinese ? "适应窗口" : "Fit";
+        public static string LightboxActualBtn => IsChinese ? "1:1 原图" : "1:1";
+        public static string LightboxHint => IsChinese ? "滚轮缩放 · 拖拽平移 · Esc / 空格关闭" : "Wheel to zoom · Drag to pan · Esc / Space to close";
+        public static string QuickJumpCategoryTab => IsChinese ? "标签页" : "Open Tab";
+        public static string QuickJumpCategoryFile => IsChinese ? "定位文件" : "Reveal File";
+        public static string QuickJumpPlaceholderHint => IsChinese ? "输入目录、标签、路径，或输入 > 筛选命令..." : "Jump to folder, tab, path, or type > for commands...";
+        public static string MenuToggleSidebar => IsChinese ? "显示/隐藏侧边栏" : "Toggle Sidebar";
+        public static string ToastSidebarToggled(bool visible) => IsChinese
+            ? (visible ? "已显示侧边栏" : "已隐藏侧边栏")
+            : (visible ? "Sidebar shown" : "Sidebar hidden");
+        public static string MillerEmptyFolder => IsChinese ? "空文件夹" : "Empty folder";
     }
 }
 

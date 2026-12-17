@@ -56,6 +56,19 @@ namespace WinFinder.Controls {
             }
         }
 
+        public void SetInitialSortAndGroup(string sortProperty, ListSortDirection direction, FileGroupMode groupMode) {
+            if (!string.IsNullOrWhiteSpace(sortProperty)) {
+                currentSortProperty = sortProperty;
+            }
+            currentSortDirection = direction;
+            currentGroupMode = groupMode;
+            ApplyGrouping();
+            ApplyNaturalSort(currentSortProperty, currentSortDirection);
+            if (IsLoaded) {
+                UpdateSortHeaderIndicators();
+            }
+        }
+
         public void SetViewMode(PaneViewMode mode) {
             ViewMode = mode;
             ApplyViewModeVisuals();

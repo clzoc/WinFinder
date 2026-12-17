@@ -16,6 +16,11 @@ using WinFinder.Utilities;
 
 namespace WinFinder.Controls {
     public partial class WorkspacePane {
+        private MyStruct renamingItem;
+        private int inlineRenameF2Stage;
+        private bool isCommittingInlineRename;
+        private MyStruct currentDropHoverItem;
+
         // Public File Operation Commands
         public void SelectAllItems() {
             BeginSelectionBatch();
@@ -184,19 +189,67 @@ namespace WinFinder.Controls {
                 return;
             }
 
-            if (!FileOperationsService.TryGetClipboardFiles(out string[] paths, out bool isCut) || paths.Length == 0) {
+            if (FileOperationsService.TryGetClipboardFiles(out string[] paths, out bool isCut) && paths.Length > 0) {
+                ClearCutMarks();
+                DispatchFileTransfer(paths, destination, move: isCut, fromCutClipboard: isCut);
                 return;
             }
 
-            ClearCutMarks();
-            if (isCut) {
-                try { Clipboard.Clear(); } catch { }
+            // OneCommander Pro-style instant screenshot/image paste directly into current folder.
+            if (FileOperationsService.HasClipboardImage()) {
+                FileOperationOutcome imgOutcome = FileOperationsService.SaveClipboardImageAsPng(destination);
+                if (imgOutcome.Success) {
+                    string savedPath = imgOutcome.AffectedPaths.FirstOrDefault();
+                    if (!string.IsNullOrWhiteSpace(savedPath)) {
+                        FileOperationUndoManager.Default.RecordCreatedItems(new[] { savedPath }, LocalizationStrings.MenuPasteClipboardImage);
+                        if (PathsEqual(destination, pwd)) {
+                            SelectAndRevealPaths(new[] { savedPath }, startRenameFirst: false);
+                        }
+                    }
+                    RaiseToast(LocalizationStrings.ToastClipboardImageSaved(imgOutcome.Message), isError: false);
+                    RefreshDirectory();
+                } else {
+                    RaiseToast(imgOutcome.Message, isError: true);
+                }
+            }
+        }
+
+        public void PasteClipboardTextAsFile(string overrideDestination = null) {
+            if ((IsSearchMode || IsTagCollectionMode) && string.IsNullOrWhiteSpace(overrideDestination)) {
+                return;
             }
 
-            if (FileTransferRequested != null) {
-                FileTransferRequested.Invoke(this, new TransferRequestEventArgs(paths, destination, move: isCut));
+            string destination = string.IsNullOrWhiteSpace(overrideDestination) ? pwd : overrideDestination;
+            if (string.IsNullOrWhiteSpace(destination) || !Directory.Exists(destination)) {
+                return;
+            }
+
+            if (!FileOperationsService.HasClipboardText()) {
+                return;
+            }
+
+            FileOperationOutcome outcome = FileOperationsService.SaveClipboardTextAsFile(destination);
+            if (outcome.Success) {
+                string savedPath = outcome.AffectedPaths.FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(savedPath)) {
+                    FileOperationUndoManager.Default.RecordCreatedItems(new[] { savedPath }, LocalizationStrings.MenuPasteClipboardText);
+                    if (PathsEqual(destination, pwd)) {
+                        SelectAndRevealPaths(new[] { savedPath }, startRenameFirst: true);
+                    }
+                }
+                RaiseToast(LocalizationStrings.ToastClipboardTextSaved(outcome.Message), isError: false);
+                RefreshDirectory();
             } else {
-                _ = ExecuteLocalTransferAsync(paths, destination, move: isCut);
+                RaiseToast(outcome.Message, isError: true);
+            }
+        }
+
+        private void DispatchFileTransfer(string[] paths, string destination, bool move, bool isDuplicate = false, bool fromCutClipboard = false) {
+            if (paths == null || paths.Length == 0) return;
+            if (FileTransferRequested != null) {
+                FileTransferRequested.Invoke(this, new TransferRequestEventArgs(paths, destination, move: move, isDuplicate: isDuplicate, fromCutClipboard: fromCutClipboard));
+            } else {
+                _ = ExecuteLocalTransferAsync(paths, destination, move: move, isDuplicate: isDuplicate);
             }
         }
 
@@ -228,62 +281,52 @@ namespace WinFinder.Controls {
             }
 
             string createdPath = outcome.AffectedPaths.FirstOrDefault();
-            string finalCreatedPath = createdPath;
+            if (!string.IsNullOrWhiteSpace(createdPath)) {
+                FileOperationUndoManager.Default.RecordCreatedItems(new[] { createdPath }, LocalizationStrings.MenuNewFolder);
+                SelectAndRevealPaths(new[] { createdPath }, startRenameFirst: true);
+            }
             RaiseToast(LocalizationStrings.ToastCreated(outcome.Message), isError: false);
             RefreshDirectory();
-
-            if (!string.IsNullOrWhiteSpace(createdPath) && Directory.Exists(createdPath)) {
-                Window owner = Window.GetWindow(this);
-                string newName = ThemedDialog.ShowRenameDialog(owner, palette, outcome.Message, isDirectory: true);
-                if (!string.IsNullOrWhiteSpace(newName) && !string.Equals(newName, outcome.Message, StringComparison.Ordinal)) {
-                    FileOperationOutcome renameOutcome = FileOperationsService.RenameItem(createdPath, newName);
-                    if (renameOutcome.Success) {
-                        finalCreatedPath = renameOutcome.AffectedPaths.FirstOrDefault() ?? createdPath;
-                        RaiseToast(LocalizationStrings.ToastRenamed(renameOutcome.Message), isError: false);
-                        RefreshDirectory();
-                    } else {
-                        RaiseToast(renameOutcome.Message, isError: true);
-                    }
-                }
-            }
-            if (!string.IsNullOrWhiteSpace(finalCreatedPath)) {
-                FileOperationUndoManager.Default.RecordCreatedItems(new[] { finalCreatedPath }, LocalizationStrings.MenuNewFolder);
-            }
         }
 
         public void CreateNewTextFile() {
+            CreateNewFileWithTemplate(LocalizationStrings.DefaultNewFileName, LocalizationStrings.MenuNewTextFile);
+        }
+
+        public void CreateNewMarkdownFile() {
+            CreateNewFileWithTemplate(LocalizationStrings.DefaultNewMarkdownName, LocalizationStrings.MenuNewMarkdownFile);
+        }
+
+        public void CreateNewCustomFile() {
             if (IsSearchMode || IsTagCollectionMode || string.IsNullOrWhiteSpace(pwd) || !Directory.Exists(pwd)) {
                 return;
             }
 
-            FileOperationOutcome outcome = FileOperationsService.CreateNewTextFile(pwd, LocalizationStrings.DefaultNewFileName);
+            Window owner = Window.GetWindow(this);
+            string name = ThemedDialog.ShowTextPrompt(owner, palette, LocalizationStrings.MenuNewCustomFile, LocalizationStrings.NewCustomFilePrompt, "untitled.txt");
+            if (string.IsNullOrWhiteSpace(name)) return;
+
+            CreateNewFileWithTemplate(name, LocalizationStrings.MenuNewCustomFile, startInlineRename: false);
+        }
+
+        private void CreateNewFileWithTemplate(string defaultFileName, string undoLabel, bool startInlineRename = true) {
+            if (IsSearchMode || IsTagCollectionMode || string.IsNullOrWhiteSpace(pwd) || !Directory.Exists(pwd)) {
+                return;
+            }
+
+            FileOperationOutcome outcome = FileOperationsService.CreateNewFile(pwd, defaultFileName);
             if (!outcome.Success) {
                 RaiseToast(outcome.Message, isError: true);
                 return;
             }
 
             string createdPath = outcome.AffectedPaths.FirstOrDefault();
-            string finalCreatedPath = createdPath;
+            if (!string.IsNullOrWhiteSpace(createdPath)) {
+                FileOperationUndoManager.Default.RecordCreatedItems(new[] { createdPath }, undoLabel);
+                SelectAndRevealPaths(new[] { createdPath }, startRenameFirst: startInlineRename);
+            }
             RaiseToast(LocalizationStrings.ToastCreated(outcome.Message), isError: false);
             RefreshDirectory();
-
-            if (!string.IsNullOrWhiteSpace(createdPath) && File.Exists(createdPath)) {
-                Window owner = Window.GetWindow(this);
-                string newName = ThemedDialog.ShowRenameDialog(owner, palette, outcome.Message, isDirectory: false);
-                if (!string.IsNullOrWhiteSpace(newName) && !string.Equals(newName, outcome.Message, StringComparison.Ordinal)) {
-                    FileOperationOutcome renameOutcome = FileOperationsService.RenameItem(createdPath, newName);
-                    if (renameOutcome.Success) {
-                        finalCreatedPath = renameOutcome.AffectedPaths.FirstOrDefault() ?? createdPath;
-                        RaiseToast(LocalizationStrings.ToastRenamed(renameOutcome.Message), isError: false);
-                        RefreshDirectory();
-                    } else {
-                        RaiseToast(renameOutcome.Message, isError: true);
-                    }
-                }
-            }
-            if (!string.IsNullOrWhiteSpace(finalCreatedPath)) {
-                FileOperationUndoManager.Default.RecordCreatedItems(new[] { finalCreatedPath }, LocalizationStrings.MenuNewTextFile);
-            }
         }
 
         public void RenameSelected() {
@@ -295,7 +338,41 @@ namespace WinFinder.Controls {
                 return;
             }
 
-            MyStruct item = selected[0];
+            BeginInlineRename(selected[0]);
+        }
+
+        // Inline Rename Engine (F2 cycles stem -> full -> ext; Tab / Shift+Tab jumps to next/prev item)
+        public void BeginInlineRename(MyStruct item) {
+            if (item == null || !ListInfo.Contains(item)) return;
+
+            if (ViewMode == PaneViewMode.Columns) {
+                RenameItemWithModalDialog(item);
+                return;
+            }
+
+            if (renamingItem != null && renamingItem != item) {
+                CommitInlineRename(selectNextDelta: 0);
+            }
+
+            BeginSelectionBatch();
+            try {
+                foreach (MyStruct other in ListInfo) {
+                    other.IsSelected = other == item;
+                }
+            } finally {
+                EndSelectionBatch(notifyIfChanged: true);
+            }
+
+            ListView activeLv = GetActiveListView();
+            activeLv?.ScrollIntoView(item);
+
+            renamingItem = item;
+            inlineRenameF2Stage = 0;
+            item.RenameText = item.X0 ?? string.Empty;
+            item.IsRenaming = true;
+        }
+
+        private void RenameItemWithModalDialog(MyStruct item) {
             string fullPath = GetItemFullPath(item);
             if (string.IsNullOrWhiteSpace(fullPath)) return;
 
@@ -312,11 +389,130 @@ namespace WinFinder.Controls {
                     FileOperationUndoManager.Default.RecordRenameOrMove(
                         new[] { Tuple.Create(fullPath, targetPath) },
                         $"{LocalizationStrings.MenuRename} ({item.X0} → {outcome.Message})");
+                    SelectAndRevealPaths(new[] { targetPath });
                 }
                 RaiseToast(LocalizationStrings.ToastRenamed(outcome.Message), isError: false);
                 RefreshDirectory();
             } else {
                 RaiseToast(outcome.Message, isError: true);
+            }
+        }
+
+        public void CancelInlineRename() {
+            if (renamingItem == null) return;
+            MyStruct item = renamingItem;
+            isCommittingInlineRename = true;
+            try {
+                renamingItem = null;
+                item.IsRenaming = false;
+                item.RenameText = item.X0 ?? string.Empty;
+            } finally {
+                isCommittingInlineRename = false;
+            }
+            FocusListItemContainer(GetActiveListView(), item);
+        }
+
+        private void CommitInlineRename(int selectNextDelta) {
+            if (renamingItem == null || isCommittingInlineRename) return;
+
+            MyStruct item = renamingItem;
+            string originalName = item.X0 ?? string.Empty;
+            string draftName = (item.RenameText ?? string.Empty).Trim();
+            string oldPath = GetItemFullPath(item);
+
+            MyStruct nextItemToRename = null;
+            if (selectNextDelta != 0) {
+                ListView activeLv = GetActiveListView();
+                if (activeLv != null && activeLv.Items.Count > 1) {
+                    int idx = activeLv.Items.IndexOf(item);
+                    if (idx >= 0) {
+                        int nextIdx = (idx + selectNextDelta + activeLv.Items.Count) % activeLv.Items.Count;
+                        nextItemToRename = activeLv.Items[nextIdx] as MyStruct;
+                    }
+                }
+            }
+
+            isCommittingInlineRename = true;
+            try {
+                renamingItem = null;
+                item.IsRenaming = false;
+            } finally {
+                isCommittingInlineRename = false;
+            }
+
+            if (!string.IsNullOrEmpty(draftName) && !string.Equals(draftName, originalName, StringComparison.Ordinal)) {
+                FileOperationOutcome outcome = FileOperationsService.RenameItem(oldPath, draftName);
+                if (outcome.Success) {
+                    string targetPath = outcome.AffectedPaths.FirstOrDefault() ?? oldPath;
+                    item.X0 = outcome.Message;
+                    item.FullPath = targetPath;
+                    if (!item.IsDirectory) {
+                        string ext = Path.GetExtension(outcome.Message).TrimStart('.');
+                        item.X2 = string.IsNullOrEmpty(ext) ? LocalizationStrings.FileType : ext.ToUpperInvariant();
+                    } else {
+                        item.S0 = FolderIconFactory.GetFolderIcon(targetPath, item.TagColor);
+                    }
+
+                    FileOperationUndoManager.Default.RecordRenameOrMove(
+                        new[] { Tuple.Create(oldPath, targetPath) },
+                        $"{LocalizationStrings.MenuRename} ({originalName} → {outcome.Message})");
+                    RaiseToast(LocalizationStrings.ToastRenamed(outcome.Message), isError: false);
+
+                    if (nextItemToRename == null) {
+                        SelectAndRevealPaths(new[] { targetPath });
+                        RefreshDirectory();
+                    }
+                } else {
+                    item.RenameText = originalName;
+                    RaiseToast(outcome.Message, isError: true);
+                }
+            }
+
+            if (nextItemToRename != null && nextItemToRename != item) {
+                BeginInlineRename(nextItemToRename);
+            } else {
+                FocusListItemContainer(GetActiveListView(), item);
+            }
+        }
+
+        private void InlineRenameBox_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) {
+            if (!(sender is TextBox tb) || !tb.IsVisible) return;
+            if (!(tb.DataContext is MyStruct item) || item != renamingItem) return;
+
+            Dispatcher.BeginInvoke(new Action(() => {
+                if (renamingItem != item || !tb.IsVisible) return;
+                tb.Focus();
+                Keyboard.Focus(tb);
+                Tuple<int, int> range = FileOperationsService.ComputeRenameSelectionRange(tb.Text ?? string.Empty, item.IsDirectory, 0);
+                tb.Select(range.Item1, range.Item2);
+            }), System.Windows.Threading.DispatcherPriority.Input);
+        }
+
+        private void InlineRenameBox_PreviewKeyDown(object sender, KeyEventArgs e) {
+            if (!(sender is TextBox tb) || renamingItem == null) return;
+
+            if (e.Key == Key.Enter) {
+                e.Handled = true;
+                CommitInlineRename(selectNextDelta: 0);
+            } else if (e.Key == Key.Escape) {
+                e.Handled = true;
+                CancelInlineRename();
+            } else if (e.Key == Key.F2) {
+                e.Handled = true;
+                inlineRenameF2Stage = (inlineRenameF2Stage + 1) % 3;
+                Tuple<int, int> range = FileOperationsService.ComputeRenameSelectionRange(tb.Text ?? string.Empty, renamingItem.IsDirectory, inlineRenameF2Stage);
+                tb.Select(range.Item1, range.Item2);
+            } else if (e.Key == Key.Tab) {
+                e.Handled = true;
+                int delta = (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? -1 : 1;
+                CommitInlineRename(selectNextDelta: delta);
+            }
+        }
+
+        private void InlineRenameBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) {
+            if (isCommittingInlineRename || renamingItem == null) return;
+            if (sender is TextBox tb && tb.DataContext == renamingItem) {
+                CommitInlineRename(selectNextDelta: 0);
             }
         }
 
@@ -513,6 +709,12 @@ namespace WinFinder.Controls {
             Key key = e.Key == Key.System ? e.SystemKey : e.Key;
 
             // Tabs
+            if (mods == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.T) {
+                e.Handled = true;
+                ReopenLastClosedTab();
+                return;
+            }
+
             if (mods == ModifierKeys.Control && key == Key.T) {
                 e.Handled = true;
                 OpenNewTab();
@@ -525,9 +727,21 @@ namespace WinFinder.Controls {
                 return;
             }
 
+            if (mods == ModifierKeys.Alt && key >= Key.D1 && key <= Key.D9) {
+                e.Handled = true;
+                SwitchToTabIndex((key - Key.D1) + 1);
+                return;
+            }
+
             if ((mods == ModifierKeys.Control || mods == (ModifierKeys.Control | ModifierKeys.Shift)) && key == Key.Tab) {
                 e.Handled = true;
                 SwitchTabRelative((mods & ModifierKeys.Shift) != 0 ? -1 : 1);
+                return;
+            }
+
+            if (mods == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.V) {
+                e.Handled = true;
+                PasteClipboardTextAsFile();
                 return;
             }
 
@@ -579,6 +793,21 @@ namespace WinFinder.Controls {
                 string target = selected.Count == 1 ? GetItemFullPath(selected[0]) : pwd;
                 if (!string.IsNullOrWhiteSpace(target)) {
                     ExplorerBackend.Default.ExecuteAction(new ExplorerActionRequest(ExplorerActionKind.ShowProperties, target));
+                }
+                return;
+            }
+
+            if (key == Key.Enter && mods == ModifierKeys.Control) {
+                var selected = GetSelectedItems();
+                if (selected.Count == 1) {
+                    e.Handled = true;
+                    MyStruct item = selected[0];
+                    string itemPath = GetItemFullPath(item);
+                    if (IsSearchMode || IsFlatViewMode || IsTagCollectionMode) {
+                        NavigateToAndSelectFile(itemPath);
+                    } else if (item.IsDirectory && Directory.Exists(itemPath)) {
+                        OpenNewTab(itemPath, activate: true);
+                    }
                 }
                 return;
             }
@@ -729,6 +958,7 @@ namespace WinFinder.Controls {
 
             var menu = new ContextMenu();
 
+            // 1. Primary navigation / opening actions
             menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuOpen, "Enter", () => {
                 if (isSingle) {
                     ActivateItem(primary);
@@ -749,19 +979,32 @@ namespace WinFinder.Controls {
             if (isSingle && primary.IsDirectory) {
                 menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuOpenInNewTab, null, () => OpenNewTab(primaryPath)));
                 menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuOpenInOtherPane, null, () => OpenInOtherPaneRequested?.Invoke(this, primaryPath)));
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuPinToSidebar, null, () => PinFolderRequested?.Invoke(this, primaryPath)));
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCalculateFolderSizes, null, () => CalculateFolderSizesAsync(new[] { primary })));
             }
 
-            if (isSingle && (IsSearchMode || IsFlatViewMode || IsTagCollectionMode) && !string.IsNullOrWhiteSpace(primary.ParentDirectory)) {
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuOpenContainingFolder, null, () => ChangeDirectory(primary.ParentDirectory)));
+            if (isSingle && (IsSearchMode || IsFlatViewMode || IsTagCollectionMode) && !string.IsNullOrWhiteSpace(primaryPath)) {
+                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuOpenContainingFolder, null, () => NavigateToAndSelectFile(primaryPath)));
             }
 
             menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuQuickLook, "Space", () => QuickLookRequested?.Invoke(this, EventArgs.Empty)));
 
             menu.Items.Add(new Separator());
 
-            // Color Tags Submenu
+            // 2. Core daily file operations
+            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCut, "Ctrl+X", CutSelected));
+            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCopy, "Ctrl+C", CopySelected));
+            if (isSingle && primary.IsDirectory && (FileOperationsService.HasClipboardFiles() || FileOperationsService.HasClipboardImage())) {
+                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuPaste, "Ctrl+V", () => PasteClipboard(primaryPath)));
+            }
+            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuDuplicate, "Ctrl+D", DuplicateSelected));
+            menu.Items.Add(CreateMenuItem(
+                isSingle ? LocalizationStrings.MenuRename : LocalizationStrings.MenuBatchRename,
+                isSingle ? "F2" : "Ctrl+M",
+                RenameSelected));
+            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCopyPath, "Ctrl+Shift+C", CopySelectedPaths));
+
+            menu.Items.Add(new Separator());
+
+            // 3. Color Tags & Organize/Transfer submenu (keeps top-level concise & scannable)
             var tagsMenu = new MenuItem { Header = LocalizationStrings.MenuColorTags };
             foreach (FileTagColor color in FileTagPalette.AllColors) {
                 FileTagColor captured = color;
@@ -782,67 +1025,67 @@ namespace WinFinder.Controls {
             tagsMenu.Items.Add(CreateMenuItem(LocalizationStrings.TagNone, null, () => ApplyColorTag(selected, FileTagColor.None)));
             menu.Items.Add(tagsMenu);
 
-            menu.Items.Add(new Separator());
-
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCut, "Ctrl+X", CutSelected));
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCopy, "Ctrl+C", CopySelected));
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuDuplicate, "Ctrl+D", DuplicateSelected));
-
-            if (isSingle && primary.IsDirectory && FileOperationsService.HasClipboardFiles()) {
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuPaste, "Ctrl+V", () => PasteClipboard(primaryPath)));
-            }
-
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCopyToOtherPane, null, () =>
+            var moreMenu = new MenuItem { Header = LocalizationStrings.MenuMoreActions };
+            moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCopyToOtherPane, null, () =>
                 TransferToOtherPaneRequested?.Invoke(this, new TransferToPaneEventArgs(allPaths, move: false))));
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuMoveToOtherPane, null, () =>
+            moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuMoveToOtherPane, null, () =>
                 TransferToOtherPaneRequested?.Invoke(this, new TransferToPaneEventArgs(allPaths, move: true))));
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuAddToBasket, "Ctrl+B", () =>
+            moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuAddToBasket, "Ctrl+B", () =>
                 AddToBasketRequested?.Invoke(this, allPaths)));
+            moreMenu.Items.Add(new Separator());
 
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCopyPath, "Ctrl+Shift+C", CopySelectedPaths));
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCopyFileName, null, CopySelectedFileNames));
-            if (isSingle) {
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuSelectSameExt, null, () => SelectSameExtension(primary)));
+            if (isSingle && primary.IsDirectory) {
+                moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuPinToSidebar, null, () => PinFolderRequested?.Invoke(this, primaryPath)));
+                moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCalculateFolderSizes, null, () => CalculateFolderSizesAsync(new[] { primary })));
             }
-
             if (isSingle) {
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuRename, "F2", RenameSelected));
+                moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuBatchRename, "Ctrl+M", () => BatchRenameSelected(selected)));
+                moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuSelectSameExt, null, () => SelectSameExtension(primary)));
             }
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuBatchRename, "Ctrl+M", () => BatchRenameSelected(selected)));
+            moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCopyFileName, null, CopySelectedFileNames));
 
-            menu.Items.Add(new Separator());
-
-            // Built-in Archive, Image & Link Tools
             string[] supportedImages = allPaths.Where(ImageBatchConverter.IsSupportedImage).ToArray();
             if (supportedImages.Length > 0) {
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuConvertImages, null, () =>
+                moreMenu.Items.Add(new Separator());
+                moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuConvertImages, null, () =>
                     ConvertImagesRequested?.Invoke(this, supportedImages)));
             }
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCompressZip, null, () => CompressItemsToZip(selected)));
+
+            moreMenu.Items.Add(new Separator());
+            moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCompressZip, null, () => CompressItemsToZip(selected)));
             if (isSingle && !primary.IsDirectory && string.Equals(Path.GetExtension(primaryPath), ".zip", StringComparison.OrdinalIgnoreCase)) {
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuExtractHere, null, () => ExtractZipItem(primaryPath, createSubfolder: false)));
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuExtractToFolder, null, () => ExtractZipItem(primaryPath, createSubfolder: true)));
+                moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuExtractHere, null, () => ExtractZipItem(primaryPath, createSubfolder: false)));
+                moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuExtractToFolder, null, () => ExtractZipItem(primaryPath, createSubfolder: true)));
             }
             if (isSingle && !primary.IsDirectory) {
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCreateHardLink, null, () => CreateHardLinkForItem(primaryPath)));
+                moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCreateHardLink, null, () => CreateHardLinkForItem(primaryPath)));
+            }
+            if (isSingle) {
+                moreMenu.Items.Add(new Separator());
+                moreMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuRevealInExplorer, null, () => {
+                    var res = ExplorerBackend.Default.ExecuteAction(new ExplorerActionRequest(ExplorerActionKind.OpenContainingFolder, primaryPath));
+                    if (!res.Success) RaiseToast(res.Error, isError: true);
+                }));
+            }
+            menu.Items.Add(moreMenu);
+
+            // Surface instant ZIP extract at top-level for .zip files since it's high-frequency
+            if (isSingle && !primary.IsDirectory && string.Equals(Path.GetExtension(primaryPath), ".zip", StringComparison.OrdinalIgnoreCase)) {
+                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuExtractToFolder, null, () => ExtractZipItem(primaryPath, createSubfolder: true)));
             }
 
             menu.Items.Add(new Separator());
 
+            // 4. Delete
             menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuDelete, "Del", () => DeleteSelected(permanent: false)));
             var permDeleteItem = CreateMenuItem(LocalizationStrings.MenuPermanentDelete, "Shift+Del", () => DeleteSelected(permanent: true));
             permDeleteItem.Foreground = palette.DangerText;
             menu.Items.Add(permDeleteItem);
 
-            menu.Items.Add(new Separator());
-
             if (isSingle) {
+                menu.Items.Add(new Separator());
                 menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuOpenInTerminal, null, () => {
                     var res = ExplorerBackend.Default.ExecuteAction(new ExplorerActionRequest(ExplorerActionKind.OpenInTerminal, primaryPath));
-                    if (!res.Success) RaiseToast(res.Error, isError: true);
-                }));
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuRevealInExplorer, null, () => {
-                    var res = ExplorerBackend.Default.ExecuteAction(new ExplorerActionRequest(ExplorerActionKind.OpenContainingFolder, primaryPath));
                     if (!res.Success) RaiseToast(res.Error, isError: true);
                 }));
                 menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuProperties, "Alt+Enter", () => {
@@ -858,17 +1101,31 @@ namespace WinFinder.Controls {
             var menu = new ContextMenu();
 
             if (!IsSearchMode && !IsTagCollectionMode) {
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuNewFolder, "Ctrl+Shift+N", CreateNewFolder));
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuNewTextFile, null, CreateNewTextFile));
+                var newMenu = new MenuItem { Header = LocalizationStrings.MenuNewSubmenu };
+                newMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuNewFolder, "Ctrl+Shift+N", CreateNewFolder));
+                newMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuNewTextFile, null, CreateNewTextFile));
+                newMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuNewMarkdownFile, null, CreateNewMarkdownFile));
+                newMenu.Items.Add(new Separator());
+                newMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuNewCustomFile, null, CreateNewCustomFile));
+                menu.Items.Add(newMenu);
 
-                MenuItem pasteItem = CreateMenuItem(LocalizationStrings.MenuPaste, "Ctrl+V", () => PasteClipboard());
-                pasteItem.IsEnabled = FileOperationsService.HasClipboardFiles();
+                bool hasFiles = FileOperationsService.HasClipboardFiles();
+                bool hasImage = !hasFiles && FileOperationsService.HasClipboardImage();
+                MenuItem pasteItem = CreateMenuItem(
+                    hasImage ? LocalizationStrings.MenuPasteClipboardImage : LocalizationStrings.MenuPaste,
+                    "Ctrl+V",
+                    () => PasteClipboard());
+                pasteItem.IsEnabled = hasFiles || hasImage;
                 menu.Items.Add(pasteItem);
+
+                if (FileOperationsService.HasClipboardText()) {
+                    menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuPasteClipboardText, "Ctrl+Shift+V", () => PasteClipboardTextAsFile()));
+                }
 
                 menu.Items.Add(new Separator());
             }
 
-            // Sort By Submenu
+            // Sort / Group / View Submenus
             var sortMenu = new MenuItem { Header = LocalizationStrings.MenuSortBy };
             sortMenu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.ColumnNameHeader, currentSortProperty == nameof(MyStruct.X0), () => SortBy(nameof(MyStruct.X0), currentSortDirection)));
             sortMenu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.ColumnDateHeader, currentSortProperty == nameof(MyStruct.X1), () => SortBy(nameof(MyStruct.X1), currentSortDirection)));
@@ -879,7 +1136,6 @@ namespace WinFinder.Controls {
             sortMenu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.MenuDescending, currentSortDirection == ListSortDirection.Descending, () => SortBy(currentSortProperty, ListSortDirection.Descending)));
             menu.Items.Add(sortMenu);
 
-            // Group By Submenu (Directory Opus / OneCommander Pro)
             var groupMenu = new MenuItem { Header = LocalizationStrings.MenuGroupBy };
             groupMenu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.GroupNone, currentGroupMode == FileGroupMode.None, () => SetGroupMode(FileGroupMode.None)));
             groupMenu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.GroupByKind, currentGroupMode == FileGroupMode.Kind, () => SetGroupMode(FileGroupMode.Kind)));
@@ -888,35 +1144,37 @@ namespace WinFinder.Controls {
             groupMenu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.GroupByTag, currentGroupMode == FileGroupMode.TagColor, () => SetGroupMode(FileGroupMode.TagColor)));
             menu.Items.Add(groupMenu);
 
-            // View Submenu (List / Grid / Columns)
             var viewMenu = new MenuItem { Header = LocalizationStrings.MenuView };
             viewMenu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.MenuViewList, ViewMode == PaneViewMode.List, ShowListView));
             viewMenu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.MenuViewGrid, ViewMode == PaneViewMode.Grid, ShowGridView));
             viewMenu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.MenuViewColumns, ViewMode == PaneViewMode.Columns, ShowColumnView));
-            menu.Items.Add(viewMenu);
-
-            menu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.MenuFlatView, IsFlatViewMode, ToggleFlatView));
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuQuickFilter, "/", () => OpenQuickFilter()));
-
-            menu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.MenuShowHidden, ShowHiddenFiles, () => {
+            viewMenu.Items.Add(new Separator());
+            viewMenu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.MenuShowHidden, ShowHiddenFiles, () => {
                 ShowHiddenFiles = !ShowHiddenFiles;
                 RaiseToast(LocalizationStrings.ToastHiddenToggled(ShowHiddenFiles), isError: false);
             }));
+            viewMenu.Items.Add(CreateCheckableMenuItem(LocalizationStrings.MenuFlatView, IsFlatViewMode, ToggleFlatView));
+            menu.Items.Add(viewMenu);
+
+            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuQuickFilter, "/", () => OpenQuickFilter()));
+            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuRefresh, "F5", RefreshDirectory));
 
             menu.Items.Add(new Separator());
 
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCalculateFolderSizes, null, () => CalculateFolderSizesAsync()));
+            var toolsMenu = new MenuItem { Header = LocalizationStrings.MenuToolsSubmenu };
+            toolsMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCalculateFolderSizes, null, () => CalculateFolderSizesAsync()));
             if (!IsSearchMode && !IsTagCollectionMode && !string.IsNullOrWhiteSpace(pwd)) {
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuDiskSpaceAnalyzer, "Ctrl+Shift+A", () => AnalyzeDiskSpaceRequested?.Invoke(this, pwd)));
+                toolsMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuDiskSpaceAnalyzer, "Ctrl+Shift+A", () => AnalyzeDiskSpaceRequested?.Invoke(this, pwd)));
             }
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCompareWithOtherPane, "Ctrl+Alt+C", () => CompareFoldersRequested?.Invoke(this, EventArgs.Empty)));
+            toolsMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuCompareWithOtherPane, "Ctrl+Alt+C", () => CompareFoldersRequested?.Invoke(this, EventArgs.Empty)));
             if (!IsSearchMode && !IsTagCollectionMode && !string.IsNullOrWhiteSpace(pwd)) {
-                menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuFindDuplicatesHere, "Ctrl+Shift+D", () => FindDuplicatesRequested?.Invoke(this, pwd)));
+                toolsMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuFindDuplicatesHere, "Ctrl+Shift+D", () => FindDuplicatesRequested?.Invoke(this, pwd)));
             }
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuBatchRename, "Ctrl+M", () => BatchRenameSelected()));
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuSelectAll, "Ctrl+A", SelectAllItems));
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuSelectInvert, "Ctrl+Shift+I", InvertSelection));
-            menu.Items.Add(CreateMenuItem(LocalizationStrings.MenuRefresh, "F5", RefreshDirectory));
+            toolsMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuBatchRename, "Ctrl+M", () => BatchRenameSelected()));
+            toolsMenu.Items.Add(new Separator());
+            toolsMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuSelectAll, "Ctrl+A", SelectAllItems));
+            toolsMenu.Items.Add(CreateMenuItem(LocalizationStrings.MenuSelectInvert, "Ctrl+Shift+I", InvertSelection));
+            menu.Items.Add(toolsMenu);
 
             if (!IsSearchMode && !IsTagCollectionMode && !string.IsNullOrWhiteSpace(pwd)) {
                 menu.Items.Add(new Separator());
@@ -978,23 +1236,32 @@ namespace WinFinder.Controls {
         private void ContentArea_DragOver(object sender, DragEventArgs e) {
             if (IsSearchMode || IsTagCollectionMode || !e.Data.GetDataPresent(DataFormats.FileDrop)) {
                 e.Effects = DragDropEffects.None;
+                HideDropOverlay();
                 e.Handled = true;
                 return;
             }
 
-            string targetDir = ResolveDropTargetDirectory(e.OriginalSource as DependencyObject);
-            if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir)) {
+            string targetDir = ResolveDropTargetDirectory(e.OriginalSource as DependencyObject, out MyStruct hoveredFolderItem);
+            string[] droppedPaths = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir)
+                || !CanDropPathsOntoDirectory(droppedPaths, targetDir, e.KeyStates, out bool isCopy)) {
                 e.Effects = DragDropEffects.None;
                 HideDropOverlay();
                 e.Handled = true;
                 return;
             }
 
-            string[] droppedPaths = e.Data.GetData(DataFormats.FileDrop) as string[];
-            bool isCopy = ShouldCopyOnDrop(droppedPaths, targetDir, e.KeyStates);
             e.Effects = isCopy ? DragDropEffects.Copy : DragDropEffects.Move;
+            SetHoveredDropItem(hoveredFolderItem);
             if (DropOverlay != null) {
-                DropOverlay.Visibility = Visibility.Visible;
+                DropOverlay.Visibility = hoveredFolderItem == null ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (DropActionBadge != null && DropActionText != null) {
+                string targetLabel = hoveredFolderItem != null ? hoveredFolderItem.X0 : GetDisplayFolderTitle(targetDir);
+                DropActionText.Text = isCopy
+                    ? LocalizationStrings.DropBadgeCopyTo(targetLabel)
+                    : LocalizationStrings.DropBadgeMoveTo(targetLabel);
+                DropActionBadge.Visibility = Visibility.Visible;
             }
             e.Handled = true;
         }
@@ -1015,12 +1282,12 @@ namespace WinFinder.Controls {
                 return;
             }
 
-            string targetDir = ResolveDropTargetDirectory(e.OriginalSource as DependencyObject);
-            if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir)) {
+            string targetDir = ResolveDropTargetDirectory(e.OriginalSource as DependencyObject, out _);
+            if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir)
+                || !CanDropPathsOntoDirectory(droppedPaths, targetDir, e.KeyStates, out bool isCopy)) {
                 return;
             }
 
-            bool isCopy = ShouldCopyOnDrop(droppedPaths, targetDir, e.KeyStates);
             e.Handled = true;
 
             if (FileTransferRequested != null) {
@@ -1030,15 +1297,53 @@ namespace WinFinder.Controls {
             }
         }
 
-        private string ResolveDropTargetDirectory(DependencyObject source) {
+        private string ResolveDropTargetDirectory(DependencyObject source, out MyStruct hoveredFolderItem) {
+            hoveredFolderItem = null;
             ListViewItem hitItem = FindAncestor<ListViewItem>(source);
             if (hitItem != null && hitItem.DataContext is MyStruct item && item.IsDirectory) {
                 string folderPath = GetItemFullPath(item);
                 if (!string.IsNullOrWhiteSpace(folderPath) && Directory.Exists(folderPath)) {
+                    hoveredFolderItem = item;
                     return folderPath;
                 }
             }
             return pwd;
+        }
+
+        internal static bool CanDropPathsOntoDirectory(string[] sourcePaths, string destinationDir, DragDropKeyStates keyStates, out bool isCopy) {
+            isCopy = ShouldCopyOnDrop(sourcePaths, destinationDir, keyStates);
+            if (sourcePaths == null || sourcePaths.Length == 0 || string.IsNullOrWhiteSpace(destinationDir)) {
+                return false;
+            }
+
+            string normDest = destinationDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            bool anyValid = false;
+            foreach (string raw in sourcePaths) {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                string normSrc = raw.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                // Reject dropping folder into itself or its own descendant.
+                if (string.Equals(normSrc, normDest, StringComparison.OrdinalIgnoreCase)
+                    || normDest.StartsWith(normSrc + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) {
+                    return false;
+                }
+                string parent = (Path.GetDirectoryName(normSrc) ?? string.Empty).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (!isCopy && string.Equals(parent, normDest, StringComparison.OrdinalIgnoreCase)) {
+                    continue;
+                }
+                anyValid = true;
+            }
+            return anyValid;
+        }
+
+        private void SetHoveredDropItem(MyStruct item) {
+            if (currentDropHoverItem == item) return;
+            if (currentDropHoverItem != null) {
+                currentDropHoverItem.IsDropTarget = false;
+            }
+            currentDropHoverItem = item;
+            if (currentDropHoverItem != null) {
+                currentDropHoverItem.IsDropTarget = true;
+            }
         }
 
         private static bool ShouldCopyOnDrop(string[] sourcePaths, string destinationDir, DragDropKeyStates keyStates) {
@@ -1061,8 +1366,12 @@ namespace WinFinder.Controls {
         }
 
         private void HideDropOverlay() {
+            SetHoveredDropItem(null);
             if (DropOverlay != null) {
                 DropOverlay.Visibility = Visibility.Collapsed;
+            }
+            if (DropActionBadge != null) {
+                DropActionBadge.Visibility = Visibility.Collapsed;
             }
         }
     }

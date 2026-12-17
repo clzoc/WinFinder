@@ -501,7 +501,13 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- Left macOS Sidebar -->
-                    <Grid x:Name="LeftSideOutside" Grid.Column="0" Background="{DynamicResource SidebarBackgroundBrush}">
+                    <Grid x:Name="LeftSideOutside"
+                          Grid.Column="0"
+                          Background="{DynamicResource SidebarBackgroundBrush}"
+                          AllowDrop="True"
+                          DragOver="SidebarArea_DragOver"
+                          DragLeave="SidebarArea_DragLeave"
+                          Drop="SidebarArea_Drop">
                         <Grid x:Name="LeftSide">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*"/>
@@ -777,6 +783,10 @@
                                              Background="{DynamicResource MenuBackgroundBrush}"
                                              BorderBrush="{DynamicResource MenuBorderBrush}"
                                              BorderThickness="1"
+                                             AllowDrop="True"
+                                             DragOver="DropBasketCard_DragOver"
+                                             DragLeave="DropBasketCard_DragLeave"
+                                             Drop="DropBasketCard_Drop"
                                              Visibility="Collapsed">
                         <controls:SquircleBorder.Effect>
                             <DropShadowEffect Color="#000000" Opacity="0.28" BlurRadius="18" ShadowDepth="5" Direction="270"/>

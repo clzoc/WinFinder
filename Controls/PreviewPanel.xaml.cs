@@ -21,6 +21,7 @@ namespace WinFinder.Controls {
         public event EventHandler<string> RevealPathRequested;
         public event EventHandler<string> CopyPathRequested;
         public event EventHandler<string> HashCopied;
+        public event EventHandler<string> InfoToastRequested;
 
         private static readonly HashSet<string> NativeImageExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".ico", ".tif", ".tiff", ".wdp"
@@ -79,6 +80,7 @@ namespace WinFinder.Controls {
             ChecksumSection.Visibility = Visibility.Collapsed;
             HashResultCard.Visibility = Visibility.Collapsed;
             PdfPagerBar.Visibility = Visibility.Collapsed;
+            CopyTextPreviewBtn.Visibility = Visibility.Collapsed;
             ArchivePreviewScroller.Visibility = Visibility.Collapsed;
             ArchiveEntriesPanel.Children.Clear();
             lastComputedHash = string.Empty;
@@ -114,6 +116,7 @@ namespace WinFinder.Controls {
             TextPreviewScroller.Visibility = Visibility.Collapsed;
             ArchivePreviewScroller.Visibility = Visibility.Collapsed;
             PdfPagerBar.Visibility = Visibility.Collapsed;
+            CopyTextPreviewBtn.Visibility = Visibility.Collapsed;
             currentCodeText = null;
             PreviewImage.Visibility = Visibility.Visible;
             PreviewImage.Source = items[0].S0 ?? PlaceholderIconFactory.GetPlaceholder(items[0].X2, items[0].IsDirectory, items[0].FullPath ?? items[0].X0, items[0].TagColor);
@@ -156,6 +159,7 @@ namespace WinFinder.Controls {
             TextPreviewScroller.Visibility = Visibility.Collapsed;
             ArchivePreviewScroller.Visibility = Visibility.Collapsed;
             PdfPagerBar.Visibility = Visibility.Collapsed;
+            CopyTextPreviewBtn.Visibility = Visibility.Collapsed;
             currentCodeText = null;
             currentPdfPageIndex = 0;
             currentPdfPageCount = 0;
@@ -195,6 +199,7 @@ namespace WinFinder.Controls {
                     PreviewImage.Visibility = Visibility.Collapsed;
                     TextPreviewScroller.Visibility = Visibility.Collapsed;
                     PdfPagerBar.Visibility = Visibility.Collapsed;
+                    CopyTextPreviewBtn.Visibility = Visibility.Collapsed;
                     RenderArchiveEntries(payload.ArchiveEntries);
                     ArchivePreviewScroller.Visibility = Visibility.Visible;
                     ArchivePreviewScroller.ScrollToTop();
@@ -206,9 +211,11 @@ namespace WinFinder.Controls {
                     currentCodeExt = Path.GetExtension(fullPath);
                     CodePreviewBox.Document = CodeSyntaxHighlighter.BuildFlowDocument(currentCodeText, currentCodeExt, palette);
                     TextPreviewScroller.Visibility = Visibility.Visible;
+                    CopyTextPreviewBtn.Visibility = string.IsNullOrEmpty(currentCodeText) ? Visibility.Collapsed : Visibility.Visible;
                     TextPreviewScroller.ScrollToTop();
                 } else if (payload.PreviewBitmap != null) {
                     TextPreviewScroller.Visibility = Visibility.Collapsed;
+                    CopyTextPreviewBtn.Visibility = Visibility.Collapsed;
                     ArchivePreviewScroller.Visibility = Visibility.Collapsed;
                     PreviewImage.Source = payload.PreviewBitmap;
                     PreviewImage.Visibility = Visibility.Visible;
@@ -608,11 +615,302 @@ namespace WinFinder.Controls {
             };
             valueText.SetResourceReference(TextBlock.ForegroundProperty, "PrimaryTextBrush");
 
+            var valueHost = new SquircleBorder {
+                CornerRadius = 7.0,
+                Padding = new Thickness(4, 1, 4, 1),
+                Margin = new Thickness(-4, -1, 0, -1),
+                Background = Brushes.Transparent,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Child = valueText
+            };
+            string capturedLabel = label;
+            string capturedValue = value ?? string.Empty;
+            valueHost.MouseEnter += (_, __) => valueHost.Background = palette.ControlHoverBackground;
+            valueHost.MouseLeave += (_, __) => valueHost.Background = Brushes.Transparent;
+            valueHost.MouseLeftButtonUp += (_, ev) => {
+                if (string.IsNullOrWhiteSpace(capturedValue)) return;
+                try {
+                    Clipboard.SetText(capturedValue);
+                    InfoToastRequested?.Invoke(this, LocalizationStrings.ToastMetadataCopied(capturedLabel));
+                    ev.Handled = true;
+                } catch {
+                }
+            };
+
             Grid.SetColumn(labelText, 0);
-            Grid.SetColumn(valueText, 1);
+            Grid.SetColumn(valueHost, 1);
             row.Children.Add(labelText);
-            row.Children.Add(valueText);
+            row.Children.Add(valueHost);
             MetadataPanel.Children.Add(row);
+        }
+
+        private void CopyTextPreviewBtn_Click(object sender, RoutedEventArgs e) {
+            if (string.IsNullOrEmpty(currentCodeText)) return;
+            try {
+                Clipboard.SetText(currentCodeText);
+                InfoToastRequested?.Invoke(this, LocalizationStrings.ToastTextCopied);
+            } catch {
+            }
+        }
+
+        private void PreviewStageBorder_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e) {
+            if (currentPdfPageCount > 1 && PdfPagerBar.Visibility == Visibility.Visible) {
+                if (e.Delta < 0 && currentPdfPageIndex < currentPdfPageCount - 1) {
+                    _ = LoadPdfPageAsync(currentPdfPageIndex + 1);
+                    e.Handled = true;
+                } else if (e.Delta > 0 && currentPdfPageIndex > 0) {
+                    _ = LoadPdfPageAsync(currentPdfPageIndex - 1);
+                    e.Handled = true;
+                }
+            }
+        }
+
+        private void PreviewImage_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e) {
+            if (string.IsNullOrWhiteSpace(currentInspectedPath) || !File.Exists(currentInspectedPath)) return;
+            BitmapSource source = PreviewImage.Source as BitmapSource;
+            if (source == null) return;
+
+            e.Handled = true;
+            ShowImageLightbox(currentInspectedPath, source);
+        }
+
+        private void ShowImageLightbox(string filePath, BitmapSource fallbackBitmap) {
+            Window owner = Window.GetWindow(this);
+            BitmapSource hiRes = fallbackBitmap;
+
+            try {
+                string ext = Path.GetExtension(filePath) ?? string.Empty;
+                if (NativeImageExtensions.Contains(ext)) {
+                    using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
+                        var bmp = new BitmapImage();
+                        bmp.BeginInit();
+                        bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.StreamSource = fs;
+                        bmp.EndInit();
+                        bmp.Freeze();
+                        hiRes = bmp;
+                    }
+                } else if (string.Equals(ext, ".svg", StringComparison.OrdinalIgnoreCase)) {
+                    BitmapSource svg = SvgThumbnailHelper.RenderSvg(filePath, 1600);
+                    if (svg != null) hiRes = svg;
+                } else if (string.Equals(ext, ".pdf", StringComparison.OrdinalIgnoreCase)) {
+                    BitmapSource pdf = PdfRenderer.RenderPage(filePath, currentPdfPageIndex, 1600, out _);
+                    if (pdf != null) hiRes = pdf;
+                }
+            } catch {
+            }
+
+            double workW = SystemParameters.WorkArea.Width;
+            double workH = SystemParameters.WorkArea.Height;
+
+            var lightbox = new Window {
+                Owner = owner,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                ShowInTaskbar = false,
+                Width = Math.Min(workW * 0.88, Math.Max(720, hiRes.PixelWidth + 80)),
+                Height = Math.Min(workH * 0.88, Math.Max(520, hiRes.PixelHeight + 120)),
+                WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+
+            double zoom = 1.0;
+            bool isFitMode = true;
+            var img = new Image {
+                Source = hiRes,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+
+            var scroll = new ScrollViewer {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = img,
+                Background = Brushes.Transparent,
+                Padding = new Thickness(12)
+            };
+
+            var zoomLabel = new TextBlock {
+                Text = $"{hiRes.PixelWidth} × {hiRes.PixelHeight}  ·  {LocalizationStrings.LightboxFitBtn}",
+                FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+                FontSize = 12.5,
+                Foreground = Brushes.White,
+                Opacity = 0.85,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 10, 0)
+            };
+
+            Action applyZoom = () => {
+                if (isFitMode) {
+                    img.Stretch = Stretch.Uniform;
+                    img.ClearValue(FrameworkElement.WidthProperty);
+                    img.ClearValue(FrameworkElement.HeightProperty);
+                    zoomLabel.Text = $"{hiRes.PixelWidth} × {hiRes.PixelHeight}  ·  {LocalizationStrings.LightboxFitBtn}";
+                } else {
+                    img.Stretch = Stretch.Fill;
+                    img.Width = Math.Max(40, hiRes.PixelWidth * zoom);
+                    img.Height = Math.Max(40, hiRes.PixelHeight * zoom);
+                    zoomLabel.Text = $"{hiRes.PixelWidth} × {hiRes.PixelHeight}  ·  {Math.Round(zoom * 100)}%";
+                }
+            };
+
+            scroll.PreviewMouseWheel += (_, ev) => {
+                ev.Handled = true;
+                if (isFitMode) {
+                    double fitScale = Math.Min(
+                        Math.Max(100, scroll.ViewportWidth - 24) / Math.Max(1, hiRes.PixelWidth),
+                        Math.Max(100, scroll.ViewportHeight - 24) / Math.Max(1, hiRes.PixelHeight));
+                    zoom = Math.Max(0.15, Math.Min(5.0, fitScale));
+                    isFitMode = false;
+                }
+                zoom = Math.Max(0.15, Math.Min(5.0, zoom * (ev.Delta > 0 ? 1.15 : 1.0 / 1.15)));
+                applyZoom();
+            };
+
+            bool isPanning = false;
+            Point panOrigin = default(Point);
+            double panStartH = 0;
+            double panStartV = 0;
+            scroll.PreviewMouseLeftButtonDown += (_, ev) => {
+                if (!isFitMode && (scroll.ScrollableWidth > 0 || scroll.ScrollableHeight > 0)) {
+                    isPanning = true;
+                    panOrigin = ev.GetPosition(scroll);
+                    panStartH = scroll.HorizontalOffset;
+                    panStartV = scroll.VerticalOffset;
+                    scroll.Cursor = System.Windows.Input.Cursors.SizeAll;
+                    scroll.CaptureMouse();
+                    ev.Handled = true;
+                }
+            };
+            scroll.PreviewMouseMove += (_, ev) => {
+                if (!isPanning) return;
+                Point cur = ev.GetPosition(scroll);
+                scroll.ScrollToHorizontalOffset(panStartH - (cur.X - panOrigin.X));
+                scroll.ScrollToVerticalOffset(panStartV - (cur.Y - panOrigin.Y));
+            };
+            scroll.PreviewMouseLeftButtonUp += (_, __) => {
+                if (!isPanning) return;
+                isPanning = false;
+                scroll.ReleaseMouseCapture();
+                scroll.Cursor = System.Windows.Input.Cursors.Arrow;
+            };
+
+            var headerBar = new Grid { Margin = new Thickness(16, 10, 12, 6) };
+            headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var titleText = new TextBlock {
+                Text = Path.GetFileName(filePath),
+                FontFamily = new FontFamily("Microsoft YaHei UI"),
+                FontSize = 14.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            Grid.SetColumn(titleText, 0);
+
+            var controlsStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            controlsStack.Children.Add(zoomLabel);
+
+            Func<string, Action, Button> makePillBtn = (label, onClick) => {
+                var b = new Button {
+                    Content = label,
+                    Height = 28,
+                    Padding = new Thickness(10, 0, 10, 0),
+                    Margin = new Thickness(4, 0, 0, 0),
+                    FontFamily = new FontFamily("Microsoft YaHei UI"),
+                    FontSize = 12,
+                    Foreground = Brushes.White,
+                    Background = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)),
+                    BorderThickness = new Thickness(0),
+                    FocusVisualStyle = null,
+                    Cursor = System.Windows.Input.Cursors.Hand
+                };
+                var tpl = new ControlTemplate(typeof(Button));
+                var sb = new FrameworkElementFactory(typeof(SquircleBorder));
+                sb.SetValue(SquircleBorder.CornerRadiusProperty, 9.0);
+                sb.SetBinding(SquircleBorder.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
+                sb.SetBinding(SquircleBorder.PaddingProperty, new System.Windows.Data.Binding("Padding") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
+                var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+                cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+                cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+                sb.AppendChild(cp);
+                tpl.VisualTree = sb;
+                b.Template = tpl;
+                b.Click += (_, __) => onClick();
+                return b;
+            };
+
+            controlsStack.Children.Add(makePillBtn(LocalizationStrings.LightboxFitBtn, () => { isFitMode = true; applyZoom(); }));
+            controlsStack.Children.Add(makePillBtn(LocalizationStrings.LightboxActualBtn, () => { isFitMode = false; zoom = 1.0; applyZoom(); }));
+            controlsStack.Children.Add(makePillBtn("×", () => lightbox.Close()));
+            Grid.SetColumn(controlsStack, 1);
+
+            headerBar.Children.Add(titleText);
+            headerBar.Children.Add(controlsStack);
+            headerBar.MouseLeftButtonDown += (_, ev) => {
+                if (ev.LeftButton == System.Windows.Input.MouseButtonState.Pressed) {
+                    try { lightbox.DragMove(); } catch { }
+                }
+            };
+
+            var footerHint = new TextBlock {
+                Text = LocalizationStrings.LightboxHint,
+                FontFamily = new FontFamily("Microsoft YaHei UI"),
+                FontSize = 11.5,
+                Foreground = Brushes.White,
+                Opacity = 0.55,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 4, 0, 10)
+            };
+
+            var body = new Grid();
+            body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(headerBar, 0);
+            Grid.SetRow(scroll, 1);
+            Grid.SetRow(footerHint, 2);
+            body.Children.Add(headerBar);
+            body.Children.Add(scroll);
+            body.Children.Add(footerHint);
+
+            var shell = new SquircleBorder {
+                Margin = new Thickness(12),
+                CornerRadius = 18.0,
+                Background = new SolidColorBrush(Color.FromArgb(242, 20, 20, 24)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                Child = body,
+                Effect = new System.Windows.Media.Effects.DropShadowEffect {
+                    Color = Colors.Black,
+                    Opacity = 0.45,
+                    BlurRadius = 24,
+                    ShadowDepth = 6,
+                    Direction = 270
+                }
+            };
+
+            lightbox.Content = shell;
+            lightbox.PreviewKeyDown += (_, ev) => {
+                if (ev.Key == System.Windows.Input.Key.Escape || ev.Key == System.Windows.Input.Key.Space) {
+                    ev.Handled = true;
+                    lightbox.Close();
+                } else if (ev.Key == System.Windows.Input.Key.D0 || ev.Key == System.Windows.Input.Key.NumPad0) {
+                    ev.Handled = true;
+                    isFitMode = true;
+                    applyZoom();
+                } else if (ev.Key == System.Windows.Input.Key.D1 || ev.Key == System.Windows.Input.Key.NumPad1) {
+                    ev.Handled = true;
+                    isFitMode = false;
+                    zoom = 1.0;
+                    applyZoom();
+                }
+            };
+            lightbox.ShowDialog();
         }
 
         private void CancelPendingInspection() {
